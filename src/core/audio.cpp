@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <stdexcept>
 
 namespace holos {
 
@@ -55,6 +56,14 @@ std::vector<char> wav_bytes(const std::vector<int16_t>& pcm, int sample_rate) {
 
 std::vector<char> wav_stream_header(int sample_rate) {
     return wav_header(sample_rate, 0xFFFFFFFFu, 0xFFFFFFFFu);
+}
+
+std::vector<char> wav_header_bytes(int sample_rate, size_t data_bytes) {
+    if (data_bytes > 0xFFFFFFFFull - 36) {
+        throw std::overflow_error("WAV завеликий: понад 4 ГБ");
+    }
+    const auto d = static_cast<uint32_t>(data_bytes);
+    return wav_header(sample_rate, d, 36 + d);
 }
 
 void write_wav(const std::string& path, const std::vector<int16_t>& pcm, int sample_rate) {

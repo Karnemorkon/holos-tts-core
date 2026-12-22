@@ -9,11 +9,17 @@ application/json`), якщо не вказано інше.
 розділювача `·`. Старі `Speaker_*` більше не працюють — див.
 [MIGRATION.md](MIGRATION.md).
 
+Ліміти довжини тексту скрізь рахуються в **Unicode code points**, а не в байтах
+UTF-8 (кирилиця — 2 байти на символ). Типово 50000 code points; ліміти задаються
+змінними `HOLOS_MAX_TEXT_CHARS` (стрімінгові шляхи) і
+`HOLOS_MAX_NONSTREAM_CHARS` (шляхи з повним WAV/base64 у памʼяті), `0` = без ліміту
+— див. [CONFIGURATION.md](CONFIGURATION.md).
+
 ## `POST /api/synthesize`
 
 | Поле | Тип | Опис |
 |---|---|---|
-| `text` | str (обовʼязкове) | Текст, 10…50000 символів |
+| `text` | str (обовʼязкове) | Текст, 10…50000 code points (типово; ліміт — `HOLOS_MAX_NONSTREAM_CHARS`, `0` = без ліміту) |
 | `voice` | str | Назва пресета з `/api/voices` або клонований голос (типово — перший голос каталогу) |
 | `speed` | float | Швидкість 0.25–4.0 (типово 1.0) |
 | `auto_verbalize` | str/bool | `neural` (типово), `rule`, `off`; legacy `true`/`false` |
@@ -44,7 +50,8 @@ curl -s -X POST http://localhost:8004/api/synthesize \
 | `segments[].start_offset_ms` | int | Абсолютний початок репліки від початку аудіо (0…600000). Без поля репліка йде послідовно за попередньою; перекриття змішуються (поліфонія) |
 | `format` | str | Лише `wav` (типово) |
 
-Сумарний текст усіх реплік — до 50000 символів.
+Сумарний текст усіх реплік — до 50000 code points (типово; `HOLOS_MAX_NONSTREAM_CHARS`,
+`0` = без ліміту).
 
 Відповідь: `{format, sample_rate, duration_sec, segments: [{index, voice, speed, text,
 verbalized_text, duration_sec, start_offset_ms, raw_stress, auto_verbalize}], audio_base64}`.
@@ -74,8 +81,12 @@ curl -s http://localhost:8004/api/verbalize \
 curl -s http://localhost:8004/api/voices   # {"voices":[...],"custom":[...],"cloning":true}
 curl -s http://localhost:8004/healthz      # статус, version, провайдер, потоки, verbalizer, stress (dictionary-accentor), cloning,
                                            # model_format (bundle|legacy), sample_rate,
-                                           # samples_per_frame, max_frames, streaming
+                                           # samples_per_frame, max_frames, streaming,
+                                           # max_text_chars, max_nonstream_chars (code points; 0 = без ліміту)
 ```
+
+`GET /healthz` повертає чинні ліміти тексту (`max_text_chars`, `max_nonstream_chars`)
+у code points; Web UI бере їх для лічильників символів.
 
 ## `POST /v1/audio/speech` (OpenAI-сумісний)
 
@@ -84,7 +95,7 @@ curl -s http://localhost:8004/healthz      # статус, version, провай
 
 | Поле | Опис |
 |---|---|
-| `input` | текст (автовербалізація цифр) |
+| `input` | текст (автовербалізація цифр); 10…50000 code points типово: `HOLOS_MAX_TEXT_CHARS` для `stream: true`, `HOLOS_MAX_NONSTREAM_CHARS` без стріму (`0` = без ліміту) |
 | `voice` | назва пресета з `/api/voices` (`Жіноче контральто · доросле · темне`), клон (`My Voice`) або ім'я OpenAI (`alloy`, `nova`, …) |
 | `response_format` | `wav` (типово), `pcm`; `mp3` — кодек не підключено (400) |
 | `speed` | 0.25–4.0 (типово 1.0) |
@@ -120,12 +131,34 @@ curl -s -X POST http://localhost:8004/v1/audio/speech \
 Перший кадр — JSON-конфіг, далі бінарні PCM16-чанки (24 кГц, mono), фінальний
 текстовий кадр — `{"done": true, "sample_rate": 24000, "duration_sec": ...}`.
 
-Конфіг: `text` (обовʼязково), `voice`, `speed`, `auto_verbalize`, `raw_stress`.
-Помилка сервера → текстовий кадр `{"error": "..."}`.
+Конфіг: `text` (обовʼязково), `voice`, `speed`, `auto_verbalize`, `raw_stress`,
+`export` (bool, типово `false`). Помилка сервера → текстовий кадр `{"error": "..."}`.
+Ліміт — `HOLOS_MAX_TEXT_CHARS` code points (типово 50000; `0` = без ліміту);
+перевищення → `{"error": "Текст задовгий: N символів (максимум M)"}`.
 
 Діалог: замість `text` передайте `{"dialogue": true, "segments": [...]}` (ті самі поля, що
 в HTTP-ендпоінті). Репліки синтезуються послідовно в один потік; додатково надсилається
 прогрес сегмента `{"progress": {"phase": "segment", "current": 2, "total": 3}}`.
+Сумарний текст сегментів обмежений `HOLOS_MAX_TEXT_CHARS`.
+
+Великі тексти: `"export": true` — сервер пише WAV на диск (`HOLOS_EXPORT_DIR`, типово
+`/tmp/holos-exports`) замість бінарних кадрів через WS; фінальний кадр містить
+`{"done": true, "export": {"id", "url", "filename", "bytes"}}`. Web UI вмикає `export`
+для діалогів завжди (щоб підтримувати поліфонію `start_offset_ms` і не тримати PCM у
+памʼяті) і для одиночних текстів понад 5000 code points. `start_offset_ms` у
+WS-діалозі підтримується лише з `export: true` (у чистому стрімінгу — помилка).
+Скасований синтез файл не залишає. Для решти випадків — звичайні бінарні PCM16-чанки.
+
+## `GET /api/exports/{id}`
+
+Віддає готовий WAV, створений WS-синтезом із `export: true`:
+`Content-Disposition: attachment; filename=holos-<8 Hex>.wav`, `Accept-Ranges: bytes`,
+`Content-Length`; підтримується один `Range` (`bytes=START-END`, `bytes=START-`,
+`bytes=-SUFFIX`) → `206 Partial Content` з `Content-Range`. Невідомий `id` → `404`;
+некоректний `Range` → `416` (`Content-Range: bytes */SIZE`). Файли тимчасові:
+прибираються через 6 годин, а на старті сервера — усі залишки
+`<32 hex>.wav/.part` у `HOLOS_EXPORT_DIR` (сторонні файли не чіпаються), тому
+посилання не варто зберігати надовго.
 
 ```python
 import asyncio, json, websockets
@@ -199,8 +232,9 @@ curl -s -X DELETE http://localhost:8004/api/stress-user/%D0%BA%D0%B0%2B%D0%B2%D0
 
 | Код | Коли |
 |---|---|
-| `400` | невалідний `text`/`speed`/`format`, спроба видалити пресет, `mp3`, невалідний запис наголосу |
-| `404` | невідомий голос, `audio_base64` у `/api/synthesize`, невідоме слово у `DELETE /api/stress-user` |
+| `400` | невалідний `text`/`speed`/`format`, перевищено ліміт тексту, спроба видалити пресет, `mp3`, невалідний запис наголосу |
+| `404` | невідомий голос, `audio_base64` у `/api/synthesize`, невідоме слово у `DELETE /api/stress-user`, невідомий експорт |
+| `416` | некоректний `Range` у `GET /api/exports/{id}` |
 | `500` | помилка синтезу/моделі — деталі в логах контейнера |
 | `503` | збереження голосів/словника вимкнено (немає `voice_encoder.onnx` / `HOLOS_STRESS_USER`) |
 

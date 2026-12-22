@@ -19,4 +19,8 @@ std::vector<char> wav_bytes(const std::vector<int16_t>& pcm, int sample_rate);
 // RIFF-заголовок із невідомою довжиною (0xFFFFFFFF) для стрімінгу.
 std::vector<char> wav_stream_header(int sample_rate);
 
+// RIFF-заголовок (44 байти) із точними розмірами для WAV-файлу на диску.
+// data_bytes — розмір PCM-даних; кідок std::overflow_error, якщо WAV > 4 ГБ.
+std::vector<char> wav_header_bytes(int sample_rate, size_t data_bytes);
+
 } // namespace holos
