@@ -25,10 +25,9 @@
 
 Примітки:
 
-- У **Docker-образі 0.8.9** `HOLOS_VERBALIZER_DIR` типово вказує на legacy
-  `verbalizer/onnx-int8` (M2M100). Якщо цих файлів немає, сервер пише warning і
-  переходить у `rule`-режим. `docker-compose.yml` перевизначає шлях на
-  `verbalizer/gemma-int8` — рекомендований варіант.
+- У **Docker-образі** `HOLOS_VERBALIZER_DIR` типово вказує на
+  `verbalizer/gemma-int8` (Gemma neural verbalizer). Якщо цих файлів немає, сервер
+  пише warning і переходить у `rule`-режим.
 - У **нативному бінарнику** без `HOLOS_VERBALIZER_DIR` типово вмикається rule-only.
 - `HOLOS_THREADS=0` враховує cgroup-квоту контейнера; для 16-ядерного хоста це ~12–13
   потоків (80%). Для малих VPS задайте значення явно.
@@ -56,7 +55,7 @@
 | Тег | Архітектури | Для чого |
 |---|---|---|
 | `latest` | linux/amd64 + linux/arm64 | останній реліз; оновлюється лише з тегів `v*` |
-| `vX.Y.Z` (напр. `0.8.9`) | linux/amd64 + linux/arm64 | пін релізу |
+| `vX.Y.Z` (напр. `0.8.10`) | linux/amd64 + linux/arm64 | пін релізу |
 
 `sha-*`-тегів немає: Docker Hub публікується лише з тегів `v*`. ARM64 збирається нативно
 (`ubuntu-24.04-arm`, без QEMU) і проходить runtime-смоук (healthz + синтез + клон)
@@ -71,7 +70,7 @@
 ```yaml
 services:
   holos-core:
-    image: morkon06/holostts-core:0.8.9
+    image: morkon06/holostts-core:0.8.10
     container_name: holos-core
     ports:
       - "8004:8004"

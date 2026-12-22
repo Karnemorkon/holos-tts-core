@@ -12,7 +12,7 @@
 > (REST + OpenAI-compatible + WebSocket + Web UI, port 8004) in **C++20 + ONNX Runtime** —
 > no Python at runtime. 17 CC0 voices, voice cloning, neural verbalization, stress (98.4%
 > vs the author's pipeline), multi-speaker dialogue and English transliteration;
-> multi-arch `linux/amd64` + `linux/arm64`. Current release: **0.8.9**.
+> multi-arch `linux/amd64` + `linux/arm64`. Current release: **0.8.10**.
 
 Нативне C++ ядро українського синтезу мовлення: один бінарник + ONNX Runtime, без Python
 у рантаймі. Перший запуск довантажує моделі (~0.8 ГБ, багатоетапний бандл
@@ -65,7 +65,7 @@ curl http://localhost:8004/healthz
 ```
 
 Ознака готовності:
-`{"status":"ok","engine":"holos-tts-core-native","version":"0.8.9","verbalizer":"neural+rule","stress":"dictionary-accentor","cloning":true,...}`.
+`{"status":"ok","engine":"holos-tts-core-native","version":"0.8.10","verbalizer":"neural+rule","stress":"dictionary-accentor","cloning":true,...}`.
 
 Потрібен Docker + Compose і ≥2 ГБ RAM (neural-дефолт тримає ~1.1 ГБ RSS; rule-only — ~468 МБ).
 Сервіс `downloader` довантажує лише відсутні файли, а каталог голосів оновлює
@@ -84,10 +84,10 @@ curl -s -X POST http://localhost:8004/v1/audio/speech \
 
 Образ: [`morkon06/holostts-core`](https://hub.docker.com/r/morkon06/holostts-core) —
 multi-arch **linux/amd64 + linux/arm64**. Публікується лише з тегів `v*`:
-`0.8.9` (пін релізу) і `latest`. Тегів `sha-*` більше немає.
+`0.8.10` (пін релізу) і `latest`. Тегів `sha-*` більше немає.
 
 Образ **не містить моделей**. Найпростіше — compose з репозиторію: замініть у
-`docker-compose.yml` блок `build:` на `image: morkon06/holostts-core:0.8.9`, сервіс
+`docker-compose.yml` блок `build:` на `image: morkon06/holostts-core:0.8.10`, сервіс
 `downloader` довантажить моделі. Повний приклад, ліміти й альтернативи —
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md#docker-hub).
 
@@ -154,7 +154,7 @@ python3 scripts/download_models.py --out models
 | [Конфігурація](docs/CONFIGURATION.md) | змінні, теги образів, compose, ліміти |
 | [Моделі](docs/MODELS.md) | склад, завантаження, legacy-вербалізатор |
 | [Міграція 0.8.9](docs/MIGRATION.md) | 29 CC0 → 17 CC0-голосів, приклади, відкат |
-| [Реліз 0.8.9](docs/RELEASE-0.8.9.md) | стислий список змін |
+| [Реліз 0.8.10](docs/RELEASE-0.8.10.md) | стислий список змін |
 | [Архітектура](docs/ARCHITECTURE.md) | пайплайн, стрес, вербалізація, структура |
 | [Бенчмарки](docs/BENCHMARKS.md) | латентність, RSS, паритет з hybrid, методика |
 | [Збірка з джерела](docs/BUILDING.md) | cmake, golden-тести, нативний запуск |

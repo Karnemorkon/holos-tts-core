@@ -8,7 +8,7 @@
 Production-ready **Ukrainian text-to-speech** service in a single container:
 **C++20 + ONNX Runtime**, no Python and no PyTorch at runtime. REST API,
 OpenAI-compatible endpoint, WebSocket streaming and a built-in Web UI with **voice cloning**,
-**multi-speaker dialogue** and **English transliteration**. Current release: **0.8.9**.
+**multi-speaker dialogue** and **English transliteration**. Current release: **0.8.10**.
 
 > **Disclaimer:** independent community project, not an official product of the original
 > neural network author ([patriotyk](https://github.com/patriotyk)). Model weights are
@@ -54,7 +54,7 @@ the model-downloader script, then use the published image instead of building:
 git clone https://github.com/Karnemorkon/holos-tts-core.git
 cd holos-tts-core
 # in docker-compose.yml replace the `build:` block with:
-#   image: morkon06/holostts-core:0.8.9
+#   image: morkon06/holostts-core:0.8.10
 docker compose up -d
 ```
 
@@ -63,7 +63,7 @@ Minimal compose (the full version with resource limits and healthcheck is in the
 ```yaml
 services:
   holos-core:
-    image: morkon06/holostts-core:0.8.9
+    image: morkon06/holostts-core:0.8.10
     container_name: holos-core
     ports:
       - "8004:8004"
@@ -103,7 +103,7 @@ subsequent starts skip existing files. Then open **http://localhost:8004/** and 
 
 ```bash
 curl http://localhost:8004/healthz
-# {"status":"ok","engine":"holos-tts-core-native","version":"0.8.9","cloning":true,...}
+# {"status":"ok","engine":"holos-tts-core-native","version":"0.8.10","cloning":true,...}
 ```
 
 ## Web UI and voice cloning
@@ -163,19 +163,21 @@ WebSocket: `/api/ws/synthesize` (PCM16 chunks). No authentication.
 | `HOLOS_PORT` | `8004` | HTTP port |
 | `HOLOS_HOST` | `0.0.0.0` | Bind address (portable builds use `127.0.0.1`) |
 | `HOLOS_MODELS_DIR` | `/app/models` | Models directory (read-only) |
-| `HOLOS_VERBALIZER_DIR` | `""` / image: `onnx-int8` | Neural verbalizer dir; empty = `rule` only. Compose uses `gemma-int8` |
+| `HOLOS_VERBALIZER_DIR` | `""` / image: `gemma-int8` | Neural verbalizer dir; empty = `rule` only |
 | `HOLOS_SPEAKERS_DIR` | `/app/speakers` | Cloned voices (`speakers/*.npy`) |
 | `HOLOS_THREADS` | `0` | ONNX threads, `0` = 80% of available cores (cgroup quota aware) |
 | `HOLOS_METRICS` | `0` | Per-request timings in logs/responses |
+| `HOLOS_MAX_TEXT_CHARS` | `50000` | Max text length in Unicode code points for streaming paths (WS, `/v1/audio/speech` with `stream: true`); `0` = unlimited |
+| `HOLOS_MAX_NONSTREAM_CHARS` | `50000` | Max text length in code points for in-memory WAV/base64 paths (`/api/synthesize`, dialogue, non-stream OpenAI); `0` = unlimited |
+| `HOLOS_EXPORT_DIR` | `/tmp/holos-exports` | Temporary WAV files for Web UI `export: true` (large texts; TTL 6 h) |
 
-> The image's default `HOLOS_VERBALIZER_DIR` points to the legacy M2M100
-> directory; if those files are absent the server falls back to `rule`. The compose
-> file above sets `gemma-int8`, the recommended mode.
+> `HOLOS_VERBALIZER_DIR` defaults to `gemma-int8` in the image; if those files are
+> absent the server falls back to `rule`.
 
 ## Image tags
 
 - `latest` — latest release
-- `0.8.9` — pinned release
+- `0.8.10` — pinned release
 - Published only from `v*` tags; there are no `sha-*` tags.
 - Both tags are multi-arch manifests (`linux/amd64` + `linux/arm64`); the ARM64 image
   passes a runtime smoke test (healthz, synthesis, clone) before publication.
@@ -187,6 +189,7 @@ WebSocket: `/api/ws/synthesize` (PCM16 chunks). No authentication.
   [Configuration](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/CONFIGURATION.md) ·
   [Models](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/MODELS.md) ·
   [Migration 0.8.9](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/MIGRATION.md) ·
+  [Release 0.8.10](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/RELEASE-0.8.10.md) ·
   [Benchmarks](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/BENCHMARKS.md) ·
   [Portable builds](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/PORTABLE.md)
 - Releases: https://github.com/Karnemorkon/holos-tts-core/releases
