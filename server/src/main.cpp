@@ -9,6 +9,7 @@
 #include "core/custom_voices.h"
 #include "core/phonemize.h"
 #include "core/synth.h"
+#include "core/text_limits.h"
 #include "core/tokenizer.h"
 #include "core/verbalizer.h"
 #ifdef HOLOS_WITH_VERBALIZER
@@ -21,16 +22,21 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cctype>
 #include <functional>
 #include <cstdlib>
+#include <fstream>
+#include <limits>
 #include <memory>
+#include <random>
 #include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <unordered_map>
 #include <vector>
@@ -50,6 +56,31 @@ std::string env(const char* k, const std::string& def) {
 int env_int(const char* k, int def) {
     const char* v = std::getenv(k);
     return v && *v ? std::atoi(v) : def;
+}
+
+// Ліміти довжини тексту — в Unicode code points (див. core/text_limits.h).
+// HOLOS_MAX_TEXT_CHARS — стрімінгові шляхи (WS, /v1/audio/speech stream:true),
+//   типово 50000; 0 = без ліміту.
+// HOLOS_MAX_NONSTREAM_CHARS — не-стрімінгові (/api/synthesize, HTTP-діалог,
+//   /v1/audio/speech без stream), де весь WAV/base64 тримається в пам'яті;
+//   типово 50000.
+// HOLOS_EXPORT_DIR — тимчасові WAV-експорти для великих текстів (WS export:true).
+size_t g_max_text_chars = 50000;
+size_t g_max_nonstream_chars = 50000;
+std::string g_export_dir = "/tmp/holos-exports";
+
+size_t env_chars_limit(const char* key, size_t def) {
+    const char* v = std::getenv(key);
+    if (!v || !*v) return def;
+    errno = 0;
+    char* end = nullptr;
+    const long long n = std::strtoll(v, &end, 10);
+    if (errno != 0 || end == v || *end != '\0' || n < 0) {
+        LOG_WARN << "некоректне " << key << "='" << v
+                 << "' (очікується ціле >= 0); використовую типове " << def;
+        return def;
+    }
+    return static_cast<size_t>(n);
 }
 
 // HOLOS_MODEL_FORMAT: auto (дефолт) | legacy | bundle.
@@ -394,22 +425,308 @@ std::string trim(const std::string& s) {
     return s.substr(b, e - b + 1);
 }
 
-// Валідація тексту (як _validate_text).
-bool validate_text(const std::string& t, std::string& err) {
-    std::string s = t;
-    size_t b = s.find_first_not_of(" \t\n\r");
-    size_t e = s.find_last_not_of(" \t\n\r");
-    std::string trimmed = (b == std::string::npos) ? "" : s.substr(b, e - b + 1);
-    if (trimmed.size() < 10) { err = "Текст закороткий (мінімум 10 символів)"; return false; }
-    if (t.size() > 50000) { err = "Текст мусить бути менше 50k символів"; return false; }
-    return true;
-}
+// Валідація та ліміти тексту — holos::text_limits (core/text_limits.h):
+// рахує Unicode code points, а не байти UTF-8.
 
 HttpResponsePtr json_error(int code, const std::string& detail) {
     Json::Value j; j["detail"] = detail;
     auto resp = HttpResponse::newHttpJsonResponse(j);
     resp->setStatusCode((HttpStatusCode)code);
     return resp;
+}
+
+// ---- Тимчасові WAV-експорти для великих текстів (WS export:true) ----
+
+constexpr int64_t kExportTtlSeconds = 6 * 3600;
+constexpr size_t kExportIdLen = 32;
+
+std::string make_export_id() {
+    static const char* hex = "0123456789abcdef";
+    thread_local std::mt19937_64 rng([] {
+        std::random_device rd;
+        std::seed_seq seed{rd(), rd(), rd(), rd(),
+                           static_cast<unsigned>(
+                               std::chrono::steady_clock::now().time_since_epoch().count())};
+        return std::mt19937_64(seed);
+    }());
+    const uint64_t a = rng();
+    const uint64_t b = rng();
+    std::string id(kExportIdLen, '0');
+    for (size_t i = 0; i < 16; ++i) {
+        id[i] = hex[(a >> (i * 4)) & 0xF];
+        id[16 + i] = hex[(b >> (i * 4)) & 0xF];
+    }
+    return id;
+}
+
+bool valid_export_id(std::string_view id) {
+    if (id.size() != kExportIdLen) return false;
+    for (char c : id) {
+        if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return false;
+    }
+    return true;
+}
+
+// Чіпаємо лише власні файли експорту (<32 hex>.wav/.part), щоб не видалити
+// сторонні WAV, якщо HOLOS_EXPORT_DIR вказали на спільну теку.
+bool is_export_filename(std::string_view name) {
+    if (name.size() == kExportIdLen + 4) {
+        return name.substr(kExportIdLen) == ".wav" &&
+               valid_export_id(name.substr(0, kExportIdLen));
+    }
+    if (name.size() == kExportIdLen + 5) {
+        return name.substr(kExportIdLen) == ".part" &&
+               valid_export_id(name.substr(0, kExportIdLen));
+    }
+    return false;
+}
+
+void ensure_export_dir() {
+    std::error_code ec;
+    const bool existed = std::filesystem::is_directory(g_export_dir, ec);
+    ec.clear();
+    std::filesystem::create_directories(g_export_dir, ec);
+    if (ec) {
+        LOG_ERROR << "не вдалося створити HOLOS_EXPORT_DIR=" << g_export_dir
+                  << ": " << ec.message();
+        return;
+    }
+    // Права 0700 — лише для щойно створеної власної теки, щоб не змінювати
+    // дозволи вже налаштованого/змонтованого користувачем каталогу.
+    if (!existed) {
+        std::filesystem::permissions(g_export_dir, std::filesystem::perms::owner_all,
+                                     std::filesystem::perm_options::replace, ec);
+    }
+}
+
+// purge_all=true — прибрати всі залишки на старті (активних задач ще немає);
+// інакше — лише файли, старші за TTL (активні експорти оновлюють mtime).
+void cleanup_exports(bool purge_all = false) {
+    std::error_code ec;
+    if (!std::filesystem::is_directory(g_export_dir, ec)) return;
+    const auto now = std::filesystem::file_time_type::clock::now();
+    for (const auto& entry : std::filesystem::directory_iterator(g_export_dir, ec)) {
+        if (!entry.is_regular_file(ec)) continue;
+        const std::string name = entry.path().filename().string();
+        if (!is_export_filename(name)) continue;
+        if (purge_all) {
+            std::filesystem::remove(entry.path(), ec);
+            continue;
+        }
+        const auto mt = entry.last_write_time(ec);
+        if (ec) continue;
+        if (now - mt > std::chrono::seconds(kExportTtlSeconds))
+            std::filesystem::remove(entry.path(), ec);
+    }
+}
+
+// Пише PCM16 mono у WAV-файл на диску (44-байтний заголовок — у кінці).
+// Підтримує запис із довільної позиції з міксуванням (поліфонія діалогу):
+// write_at() домішує відліки до вже записаного звуку з насиченням int16.
+class ExportWavWriter {
+public:
+    bool open(const std::filesystem::path& part) {
+        part_ = part;
+        f_.open(part_, std::ios::in | std::ios::out | std::ios::binary | std::ios::trunc);
+        if (!f_.is_open()) return false;
+        char zeros[44] = {};
+        f_.write(zeros, sizeof(zeros));
+        if (!f_) {
+            f_.close();
+            return false;
+        }
+        samples_ = 0;
+        return true;
+    }
+
+    uint64_t samples() const { return samples_; }
+
+    bool write_at(uint64_t pos, const int16_t* pcm, size_t n) {
+        if (!f_.is_open()) return false;
+        if (n == 0) return true;
+        if (pos > samples_) {
+            if (!zero_fill(pos - samples_)) return false;
+            samples_ = pos;
+        }
+        size_t overlap = 0;
+        if (pos < samples_)
+            overlap = static_cast<size_t>(std::min<uint64_t>(n, samples_ - pos));
+        if (overlap > 0) {
+            mixbuf_.resize(overlap);
+            f_.clear();
+            f_.seekg(static_cast<std::streamoff>(kHeaderBytes + pos * 2), std::ios::beg);
+            f_.read(reinterpret_cast<char*>(mixbuf_.data()),
+                    static_cast<std::streamsize>(overlap * 2));
+            if (f_.gcount() != static_cast<std::streamsize>(overlap * 2)) return false;
+            for (size_t i = 0; i < overlap; ++i) {
+                int v = static_cast<int>(mixbuf_[i]) + static_cast<int>(pcm[i]);
+                if (v > 32767) v = 32767;
+                if (v < -32768) v = -32768;
+                mixbuf_[i] = static_cast<int16_t>(v);
+            }
+        }
+        f_.clear();
+        f_.seekp(static_cast<std::streamoff>(kHeaderBytes + pos * 2), std::ios::beg);
+        if (overlap > 0)
+            f_.write(reinterpret_cast<const char*>(mixbuf_.data()),
+                     static_cast<std::streamsize>(overlap * 2));
+        f_.write(reinterpret_cast<const char*>(pcm + overlap),
+                 static_cast<std::streamsize>((n - overlap) * 2));
+        if (!f_) return false;
+        samples_ = std::max<uint64_t>(samples_, pos + n);
+        return true;
+    }
+
+    bool finish(const std::filesystem::path& final_path, int sample_rate) {
+        if (!f_.is_open()) return false;
+        auto hdr = holos::wav_header_bytes(sample_rate, static_cast<size_t>(samples_ * 2));
+        f_.clear();
+        f_.seekp(0, std::ios::beg);
+        f_.write(hdr.data(), static_cast<std::streamsize>(hdr.size()));
+        f_.flush();
+        const bool ok = static_cast<bool>(f_);
+        f_.close();
+        if (!ok) return false;
+        std::error_code ec;
+        std::filesystem::rename(part_, final_path, ec);
+        return !ec;
+    }
+
+    // Прибрати недописаний .part (готовий .wav не чіпаємо — ним керує TTL).
+    void abort() {
+        if (f_.is_open()) f_.close();
+        if (!part_.empty()) {
+            std::error_code ec;
+            std::filesystem::remove(part_, ec);
+        }
+    }
+
+private:
+    static constexpr uint64_t kHeaderBytes = 44;
+
+    bool zero_fill(uint64_t count) {
+        if (count == 0) return true;
+        std::vector<int16_t> zeros(static_cast<size_t>(std::min<uint64_t>(count, 8192)), 0);
+        f_.clear();
+        f_.seekp(static_cast<std::streamoff>(kHeaderBytes + samples_ * 2), std::ios::beg);
+        while (count > 0) {
+            const size_t chunk = static_cast<size_t>(std::min<uint64_t>(count, zeros.size()));
+            f_.write(reinterpret_cast<const char*>(zeros.data()),
+                     static_cast<std::streamsize>(chunk * 2));
+            if (!f_) return false;
+            count -= chunk;
+        }
+        return true;
+    }
+
+    std::fstream f_;
+    std::filesystem::path part_;
+    uint64_t samples_ = 0;
+    std::vector<int16_t> mixbuf_;
+};
+
+bool parse_uint_sv(std::string_view s, size_t& out) {
+    if (s.empty()) return false;
+    size_t v = 0;
+    for (char c : s) {
+        if (c < '0' || c > '9') return false;
+        if (v > (std::numeric_limits<size_t>::max() - 9) / 10) return false;
+        v = v * 10 + static_cast<size_t>(c - '0');
+    }
+    out = v;
+    return true;
+}
+
+// Один діапазон "bytes=START-END" / "bytes=START-" / "bytes=-SUFFIX".
+bool parse_byte_range(std::string_view h, size_t size, size_t& offset, size_t& length) {
+    if (h.rfind("bytes=", 0) != 0) return false;
+    h.remove_prefix(6);
+    if (h.find(',') != std::string_view::npos || size == 0) return false;
+    const size_t dash = h.find('-');
+    if (dash == std::string_view::npos) return false;
+    if (dash == 0) {
+        size_t suffix = 0;
+        if (!parse_uint_sv(h.substr(1), suffix) || suffix == 0) return false;
+        length = std::min(suffix, size);
+        offset = size - length;
+        return true;
+    }
+    size_t start = 0;
+    if (!parse_uint_sv(h.substr(0, dash), start) || start >= size) return false;
+    offset = start;
+    if (dash + 1 == h.size()) {
+        length = size - start;
+        return true;
+    }
+    size_t end = 0;
+    if (!parse_uint_sv(h.substr(dash + 1), end) || end < start) return false;
+    end = std::min(end, size - 1);
+    length = end - start + 1;
+    return true;
+}
+
+// GET /api/exports/{id} — віддати готовий WAV-експорт (attachment, Range).
+// Файл не видаляється після віддачі: браузер може кілька разів звертатися
+// (програвач, повторне завантаження); прибирає cleanup_exports() за TTL.
+void handle_export_download(const HttpRequestPtr& req, const std::string& id,
+                            std::function<void(const HttpResponsePtr&)>&& callback) {
+    if (!valid_export_id(id)) {
+        callback(json_error(404, "експорт не знайдено"));
+        return;
+    }
+    const auto path = std::filesystem::path(g_export_dir) / (id + ".wav");
+    std::error_code ec;
+    const auto fsize = std::filesystem::file_size(path, ec);
+    if (ec) {
+        callback(json_error(404, "експорт не знайдено"));
+        return;
+    }
+    std::ifstream file(path, std::ios::binary);
+    if (!file) {
+        callback(json_error(404, "експорт не знайдено"));
+        return;
+    }
+    size_t offset = 0, length = static_cast<size_t>(fsize);
+    bool partial = false;
+    std::string range;
+    if (req) range = req->getHeader("Range");
+    if (!range.empty()) {
+        if (!parse_byte_range(range, static_cast<size_t>(fsize), offset, length)) {
+            auto resp = json_error(416, "некоректний Range");
+            resp->addHeader("Content-Range", "bytes */" + std::to_string(fsize));
+            callback(resp);
+            return;
+        }
+        file.seekg(static_cast<std::streamoff>(offset), std::ios::beg);
+        partial = true;
+    }
+    struct StreamState {
+        std::ifstream file;
+        size_t remaining;
+    };
+    auto state = std::make_shared<StreamState>(StreamState{std::move(file), length});
+    auto resp = HttpResponse::newStreamResponse(
+        [state](char* buf, std::size_t len) -> std::size_t {
+            if (!buf || len == 0 || state->remaining == 0 || !state->file.is_open())
+                return 0;
+            const std::size_t want = std::min(len, state->remaining);
+            state->file.read(buf, static_cast<std::streamsize>(want));
+            const auto got = static_cast<std::size_t>(state->file.gcount());
+            state->remaining -= got;
+            return got;
+        },
+        "holos-" + id.substr(0, 8) + ".wav", CT_AUDIO_WAVE);
+    resp->addHeader("Accept-Ranges", "bytes");
+    resp->addHeader("Content-Length", std::to_string(length));
+    resp->addHeader("Cache-Control", "no-store");
+    if (partial) {
+        resp->setStatusCode(k206PartialContent);
+        resp->addHeader("Content-Range",
+                        "bytes " + std::to_string(offset) + "-" +
+                            std::to_string(offset + length - 1) + "/" +
+                            std::to_string(fsize));
+    }
+    callback(resp);
 }
 
 // ---- /api/stress-user: перегляд і редагування словника користувача ----
@@ -502,9 +819,11 @@ void handle_stress_user_delete(const std::string& raw_word,
     callback(HttpResponse::newHttpJsonResponse(resp));
 }
 
-// Спільна валідація конфігу синтезу (HTTP+WS). Повертає помилку або порожній рядок.
-std::string validate_synth_cfg(const Json::Value& j, std::string& text, std::string& voice,
-                               float& speed, bool& raw_stress, VbMode& vb_mode) {
+// Спільна валідація конфігу синтезу (WS; max_chars — ліміт у code points,
+// 0 = без ліміту). Повертає помилку або порожній рядок.
+std::string validate_synth_cfg(const Json::Value& j, size_t max_chars, std::string& text,
+                               std::string& voice, float& speed, bool& raw_stress,
+                               VbMode& vb_mode) {
     text = j.get("text", j.get("input", "")).asString();
     std::string voice_name = j.get("voice", "").asString();
     speed = (float)j.get("speed", 1.0).asDouble();
@@ -512,7 +831,7 @@ std::string validate_synth_cfg(const Json::Value& j, std::string& text, std::str
     vb_mode = parse_vb_mode(j);
 
     std::string terr;
-    if (!validate_text(text, terr)) return terr;
+    if (!holos::text_limits::validate_text(text, max_chars, terr)) return terr;
     if (!valid_speed(speed)) return "speed мусить бути в діапазоні 0.25-4.0";
     voice = g_engine.pick_voice(voice_name);
     if (voice.empty()) return "Невідомий голос: " + voice_name;
@@ -645,7 +964,13 @@ void handle_openai_speech(const HttpRequestPtr& req,
         callback(json_error(400, "response_format: підтримуються wav, pcm, mp3")); return;
     }
     std::string terr;
-    if (!validate_text(input, terr)) { callback(json_error(400, terr)); return; }
+    // Стрім (stream:true) не тримає весь WAV у пам'яті — окремий ліміт;
+    // не-стрім (wav/pcm у пам'яті + base64) — консервативний ліміт.
+    if (!holos::text_limits::validate_text(
+            input, stream ? g_max_text_chars : g_max_nonstream_chars, terr)) {
+        callback(json_error(400, terr));
+        return;
+    }
     if (!valid_speed(speed)) { callback(json_error(400, "speed мусить бути в діапазоні 0.25-4.0")); return; }
     std::string voice = g_engine.pick_voice(voice_name);
     if (voice.empty()) { callback(json_error(400, "Невідомий voice: " + voice_name)); return; }
@@ -738,6 +1063,12 @@ void handle_synthesize(const HttpRequestPtr& req,
         return;
     }
     if (format != "wav") { callback(json_error(400, "format: у C++ підтримується лише wav")); return; }
+    std::string terr;
+    // Не-стрімовий шлях: повний PCM + WAV + base64 у пам'яті.
+    if (!holos::text_limits::validate_text(text, g_max_nonstream_chars, terr)) {
+        callback(json_error(400, terr));
+        return;
+    }
     if (!valid_speed(speed)) { callback(json_error(400, "speed мусить бути в діапазоні 0.25-4.0")); return; }
     std::string voice = g_engine.pick_voice(voice_name);
     if (voice.empty()) { callback(json_error(400, "Невідомий голос: " + voice_name)); return; }
@@ -794,7 +1125,6 @@ void handle_synthesize_dialogue(const HttpRequestPtr& req,
 
     const Json::Value& segs = j["segments"];
     constexpr int kMaxSegments = 200;
-    constexpr size_t kMaxTotalChars = 50000;
     if (segs.size() > kMaxSegments) {
         callback(json_error(400, "забагато сегментів (максимум " + std::to_string(kMaxSegments) + ")"));
         return;
@@ -807,53 +1137,82 @@ void handle_synthesize_dialogue(const HttpRequestPtr& req,
     size_t total_chars = 0;
     size_t cursor = 0;                         // кінець останньої репліки
 
-    try {
+    // Спершу валідуємо всі репліки разом (сумарний ліміт, голоси, швидкості,
+    // оффсети), і лише потім синтезуємо: інакше перевищення сумарного ліміту
+    // в останньому сегменті виявлялося б після дорогого синтезу попередніх.
+    struct SegReq {
+        std::string text;
+        std::string voice;
+        float speed = 1.0f;
+        bool raw_stress = false;
+        VbMode vb_mode = VbMode::Neural;
+        bool has_offset = false;
+        double offset_ms = 0.0;
+    };
+    std::vector<SegReq> reqs(segs.size());
+    // Перший прохід: порожні тексти + сумарний ліміт (без голосу — щоб
+    // перевищення ліміту не маскувалося помилкою голосу).
     for (int i = 0; i < (int)segs.size(); ++i) {
         const Json::Value& s = segs[i];
-        std::string text = trim(s.get("text", "").asString());
-        if (text.empty()) {
+        SegReq& r = reqs[i];
+        r.text = trim(s.get("text", "").asString());
+        if (r.text.empty()) {
             callback(json_error(400, "segment " + std::to_string(i) + ": text is empty"));
             return;
         }
-        total_chars += text.size();
-        if (total_chars > kMaxTotalChars) {
-            callback(json_error(400, "сумарний текст сегментів перевищує " +
-                                         std::to_string(kMaxTotalChars) + " символів"));
+        std::string terr;
+        if (!holos::text_limits::validate_dialogue_total(
+                r.text, total_chars, g_max_nonstream_chars, terr)) {
+            callback(json_error(400, terr));
             return;
         }
-        std::string voice_name = s.get("voice", "").asString();
-        float speed = (float)s.get("speed", 1.0).asDouble();
-        bool raw_stress = s.get("raw_stress", false).asBool();
-        VbMode vb_mode = parse_vb_mode(s);
-
-        if (!valid_speed(speed)) {
+    }
+    // Другий прохід: швидкість, голос, оффсет.
+    for (int i = 0; i < (int)segs.size(); ++i) {
+        const Json::Value& s = segs[i];
+        SegReq& r = reqs[i];
+        const std::string voice_name = s.get("voice", "").asString();
+        r.speed = (float)s.get("speed", 1.0).asDouble();
+        r.raw_stress = s.get("raw_stress", false).asBool();
+        r.vb_mode = parse_vb_mode(s);
+        if (!valid_speed(r.speed)) {
             callback(json_error(400, "segment " + std::to_string(i) +
                                          ": speed мусить бути в діапазоні 0.25-4.0"));
             return;
         }
-        std::string voice = g_engine.pick_voice(voice_name);
-        if (voice.empty()) {
-            callback(json_error(400, "segment " + std::to_string(i) + ": Невідомий голос: " + voice_name));
+        r.voice = g_engine.pick_voice(voice_name);
+        if (r.voice.empty()) {
+            callback(json_error(400, "segment " + std::to_string(i) +
+                                         ": Невідомий голос: " + voice_name));
             return;
         }
-
-        // start_offset_ms: абсолютний початок репліки (поліфонія). Без нього —
-        // репліка йде послідовно за попередньою.
-        size_t start = cursor;
         if (s.isMember("start_offset_ms") && !s["start_offset_ms"].isNull()) {
-            double off_ms = s["start_offset_ms"].asDouble();
-            if (!(off_ms >= 0.0) || off_ms > 600000.0) {
+            const auto& off = s["start_offset_ms"];
+            if (!off.isNumeric() || !(off.asDouble() >= 0.0) ||
+                off.asDouble() > 600000.0) {
                 callback(json_error(400, "segment " + std::to_string(i) +
                                              ": start_offset_ms мусить бути 0-600000"));
                 return;
             }
-            start = (size_t)std::llround(off_ms * (double)holos::kSampleRate / 1000.0);
+            r.has_offset = true;
+            r.offset_ms = off.asDouble();
+        }
+    }
+
+    try {
+    for (int i = 0; i < (int)reqs.size(); ++i) {
+        const SegReq& r = reqs[i];
+        // start_offset_ms: абсолютний початок репліки (поліфонія). Без нього —
+        // репліка йде послідовно за попередньою.
+        size_t start = cursor;
+        if (r.has_offset) {
+            start = (size_t)std::llround(r.offset_ms * (double)holos::kSampleRate / 1000.0);
         }
 
         std::string vtext;
         Timings tm;
-        std::vector<int16_t> pcm =
-            g_engine.synthesize_pcm(text, voice, speed, raw_stress, vb_mode, &tm, &vtext);
+        std::vector<int16_t> pcm = g_engine.synthesize_pcm(
+            r.text, r.voice, r.speed, r.raw_stress, r.vb_mode, &tm, &vtext);
         if (pcm.empty()) {
             callback(json_error(500, "segment " + std::to_string(i) +
                                          ": синтез повернув порожній аудіопотік"));
@@ -870,15 +1229,15 @@ void handle_synthesize_dialogue(const HttpRequestPtr& req,
 
         Json::Value sr;
         sr["index"] = i;
-        sr["voice"] = voice;
-        sr["speed"] = speed;
-        sr["text"] = text;
+        sr["voice"] = r.voice;
+        sr["speed"] = r.speed;
+        sr["text"] = r.text;
         sr["verbalized_text"] = vtext;
         sr["duration_sec"] = (double)all_pcm.back().size() / (double)holos::kSampleRate;
         sr["start_offset_ms"] = (double)start * 1000.0 / (double)holos::kSampleRate;
-        sr["raw_stress"] = raw_stress;
+        sr["raw_stress"] = r.raw_stress;
         sr["auto_verbalize"] =
-            (vb_mode == VbMode::Neural ? "neural" : (vb_mode == VbMode::Rule ? "rule" : "off"));
+            (r.vb_mode == VbMode::Neural ? "neural" : (r.vb_mode == VbMode::Rule ? "rule" : "off"));
         seg_results.append(sr);
     }
     } catch (const std::exception& e) {
@@ -1091,12 +1450,16 @@ public:
 
         // Перевірка чи це діалоговий режим
         bool is_dialogue = cfg.isMember("dialogue") && cfg["dialogue"].asBool();
+        // export:true — великий текст: писати WAV у тимчасовий файл на сервері
+        // (без бінарних чанків через WS і без накопичення в пам'яті браузера).
+        const bool export_wav = cfg.get("export", false).asBool();
         
         std::string text, voice, err;
         float speed = 1.0f;
         bool raw_stress = false;
         VbMode vb_mode = VbMode::Neural;
         std::vector<Json::Value> segments;
+        bool has_offset = false;
         
         if (is_dialogue) {
             if (!cfg.isMember("segments") || !cfg["segments"].isArray() || cfg["segments"].size() == 0) {
@@ -1112,17 +1475,31 @@ public:
                            drogon::WebSocketMessageType::Text);
                 return;
             }
+            size_t total_chars = 0;
+            // Перший прохід: порожні тексти + сумарний ліміт усіх сегментів.
             for (int i = 0; i < (int)segs.size(); ++i) {
                 const auto& s = segs[i];
                 const std::string seg_text = s.get("text", "").asString();
-                const std::string seg_voice = s.get("voice", "").asString();
-                const float seg_speed = (float)s.get("speed", 1.0).asDouble();
                 if (trim(seg_text).empty()) {
                     Json::Value e; e["error"] = "segment " + std::to_string(i) + ": text is empty";
                     conn->send(Json::writeString(Json::StreamWriterBuilder(), e),
                                drogon::WebSocketMessageType::Text);
                     return;
                 }
+                std::string terr;
+                if (!holos::text_limits::validate_dialogue_total(
+                        seg_text, total_chars, g_max_text_chars, terr)) {
+                    Json::Value e; e["error"] = terr;
+                    conn->send(Json::writeString(Json::StreamWriterBuilder(), e),
+                               drogon::WebSocketMessageType::Text);
+                    return;
+                }
+            }
+            // Другий прохід: швидкість, голос, оффсет.
+            for (int i = 0; i < (int)segs.size(); ++i) {
+                const auto& s = segs[i];
+                const std::string seg_voice = s.get("voice", "").asString();
+                const float seg_speed = (float)s.get("speed", 1.0).asDouble();
                 if (!valid_speed(seg_speed)) {
                     Json::Value e; e["error"] = "segment " + std::to_string(i) +
                                                     ": speed мусить бути в діапазоні 0.25-4.0";
@@ -1137,10 +1514,32 @@ public:
                                drogon::WebSocketMessageType::Text);
                     return;
                 }
+                if (s.isMember("start_offset_ms") && !s["start_offset_ms"].isNull()) {
+                    const auto& off = s["start_offset_ms"];
+                    if (!off.isNumeric() || !(off.asDouble() >= 0.0) ||
+                        off.asDouble() > 600000.0) {
+                        Json::Value e; e["error"] = "segment " + std::to_string(i) +
+                            ": start_offset_ms мусить бути 0-600000";
+                        conn->send(Json::writeString(Json::StreamWriterBuilder(), e),
+                                   drogon::WebSocketMessageType::Text);
+                        return;
+                    }
+                    has_offset = true;
+                }
                 segments.push_back(s);
             }
+            // Поліфонію (start_offset_ms) WS реалізує через файл експорту, де можна
+            // домішувати репліки до вже записаного звуку; у чистому стрімі — ні.
+            if (has_offset && !export_wav) {
+                Json::Value e;
+                e["error"] = "start_offset_ms у WS-діалозі підтримується лише з export:true";
+                conn->send(Json::writeString(Json::StreamWriterBuilder(), e),
+                           drogon::WebSocketMessageType::Text);
+                return;
+            }
         } else {
-            err = validate_synth_cfg(cfg, text, voice, speed, raw_stress, vb_mode);
+            err = validate_synth_cfg(cfg, g_max_text_chars, text, voice, speed, raw_stress,
+                                     vb_mode);
             if (!err.empty()) {
                 Json::Value e; e["error"] = err;
                 conn->send(Json::writeString(Json::StreamWriterBuilder(), e),
@@ -1152,12 +1551,49 @@ public:
 
         auto cancel = ws_cancel_slot(conn.get());
         cancel->store(false);
+        const std::string export_id = export_wav ? make_export_id() : "";
 
         // Синтез у detached thread, щоб не блокувати event loop.
-        std::thread([conn, cancel, text, voice, speed, raw_stress, vb_mode, is_dialogue, segments]() {
+        std::thread([conn, cancel, text, voice, speed, raw_stress, vb_mode, is_dialogue,
+                     segments, export_wav, export_id]() {
             Timings tm;
             bool cancelled = false;
-            auto send_chunk = [&conn](const int16_t* pcm, size_t n) {
+            ExportWavWriter exp_writer;
+            std::filesystem::path exp_part, exp_final;
+            uint64_t cursor_samples = 0, seg_start = 0, seg_written = 0;
+            bool exp_err = false;
+            auto cleanup_export = [&]() { exp_writer.abort(); };
+            auto send_json = [&conn](const Json::Value& v) {
+                try {
+                    conn->send(Json::writeString(Json::StreamWriterBuilder(), v),
+                               drogon::WebSocketMessageType::Text);
+                } catch (...) {}
+            };
+            auto send_error = [&](const std::string& msg) {
+                Json::Value e;
+                e["error"] = msg;
+                send_json(e);
+            };
+            if (export_wav) {
+                cleanup_exports();
+                ensure_export_dir();
+                exp_part = std::filesystem::path(g_export_dir) / (export_id + ".part");
+                exp_final = std::filesystem::path(g_export_dir) / (export_id + ".wav");
+                if (!exp_writer.open(exp_part)) {
+                    exp_err = true;
+                    cleanup_export();
+                }
+            }
+            auto send_chunk = [&](const int16_t* pcm, size_t n) {
+                if (exp_err) return false;
+                if (export_wav) {
+                    if (!exp_writer.write_at(seg_start + seg_written, pcm, n)) {
+                        exp_err = true;
+                        return false;
+                    }
+                    seg_written += n;
+                    return true;
+                }
                 try {
                     std::string bytes(reinterpret_cast<const char*>(pcm), n * 2);
                     conn->send(bytes, drogon::WebSocketMessageType::Binary);
@@ -1178,6 +1614,7 @@ public:
                 } catch (...) {}
             };
             try {
+                if (exp_err) throw std::runtime_error("не вдалося створити файл експорту WAV");
                 double duration = 0.0;
                 if (is_dialogue) {
                     const int total_segs = (int)segments.size();
@@ -1198,16 +1635,44 @@ public:
                         segp["total"] = total_segs;
                         Json::Value msg;
                         msg["progress"] = segp;
-                        conn->send(Json::writeString(Json::StreamWriterBuilder(), msg),
-                                   drogon::WebSocketMessageType::Text);
+                        send_json(msg);
+
+                        // start_offset_ms — абсолютний початок (поліфонія); без нього
+                        // репліка йде послідовно за попередньою (як в HTTP-діалозі).
+                        uint64_t start = cursor_samples;
+                        if (s.isMember("start_offset_ms") && !s["start_offset_ms"].isNull()) {
+                            start = static_cast<uint64_t>(std::llround(
+                                s["start_offset_ms"].asDouble() *
+                                static_cast<double>(holos::kSampleRate) / 1000.0));
+                        }
+                        seg_start = start;
+                        seg_written = 0;
 
                         duration += synth_stream_send(dtext, dvoice, dspeed, draw, dvb,
                                                       send_chunk, &tm, cancel.get(), progress, &cancelled);
+                        cursor_samples = std::max(cursor_samples, start + seg_written);
+                        if (exp_err) throw std::runtime_error("не вдалося записати файл експорту WAV");
                         if (cancelled) break;
                     }
                 } else {
+                    seg_start = 0;
+                    seg_written = 0;
                     duration = synth_stream_send(text, voice, speed, raw_stress, vb_mode,
                                                  send_chunk, &tm, cancel.get(), progress, &cancelled);
+                    if (exp_err) throw std::runtime_error("не вдалося записати файл експорту WAV");
+                }
+                if (cancelled) {
+                    cleanup_export();
+                } else if (export_wav) {
+                    try {
+                        if (!exp_writer.finish(exp_final, holos::kSampleRate))
+                            throw std::runtime_error("не вдалося завершити файл експорту WAV");
+                        duration = static_cast<double>(exp_writer.samples()) /
+                                   static_cast<double>(holos::kSampleRate);
+                    } catch (...) {
+                        cleanup_export();
+                        throw;
+                    }
                 }
                 Json::Value fin;
                 fin["done"] = true;
@@ -1215,24 +1680,23 @@ public:
                 fin["dialogue"] = is_dialogue;
                 fin["sample_rate"] = holos::kSampleRate;
                 fin["duration_sec"] = std::round(duration * 1000.0) / 1000.0;
+                if (export_wav && !cancelled) {
+                    Json::Value ex;
+                    ex["id"] = export_id;
+                    ex["url"] = "/api/exports/" + export_id;
+                    ex["filename"] = "holos-" + export_id.substr(0, 8) + ".wav";
+                    ex["bytes"] = (Json::UInt64)(exp_writer.samples() * 2 + 44);
+                    fin["export"] = ex;
+                }
                 if (g_metrics) fin["timings"] = timings_json(tm);
                 log_metrics("/api/ws/synthesize", vb_mode, tm, duration);
-                conn->send(Json::writeString(Json::StreamWriterBuilder(), fin),
-                           drogon::WebSocketMessageType::Text);
+                send_json(fin);
             } catch (const std::exception& e) {
-                try {
-                    Json::Value er; er["error"] = e.what();
-                    conn->send(Json::writeString(Json::StreamWriterBuilder(), er),
-                               drogon::WebSocketMessageType::Text);
-                } catch (...) {
-                    // клієнт відключився — не даємо винятку вбити процес
-                }
+                cleanup_export();
+                send_error(e.what());
             } catch (...) {
-                try {
-                    Json::Value er; er["error"] = "internal server error";
-                    conn->send(Json::writeString(Json::StreamWriterBuilder(), er),
-                               drogon::WebSocketMessageType::Text);
-                } catch (...) {}
+                cleanup_export();
+                send_error("internal server error");
             }
             try { conn->shutdown(); } catch (...) {}
             // graceful: дописати буфер (фінальний JSON/чанки) перед закриттям
@@ -1303,6 +1767,9 @@ audio{width:100%;margin-top:.75rem}
 .seg-btns button.danger{background:#7f1d1d}
 textarea.seg-text{min-height:60px}
 .disclaimer{font-size:.78rem;color:#6b7280;line-height:1.5;border-left:3px solid #374151;padding-left:.75rem;margin-top:1.5rem}
+.char-count{margin-top:.4rem;font-size:.82rem;color:#9aa0aa;line-height:1.35}
+.char-count.over,textarea.over{color:#f87171}
+textarea.over{border-color:#f87171}
 </style>
 </head>
 <body>
@@ -1320,6 +1787,7 @@ textarea.seg-text{min-height:60px}
 <div class="card">
   <label for="text">Текст</label>
   <textarea id="text" placeholder="Введіть текст для синтезу (мінімум 10 символів)…"></textarea>
+  <div class="char-count" id="charCount">Символів: 0 / 50000</div>
   <div style="margin-top:.75rem;display:flex;gap:.75rem;flex-wrap:wrap;align-items:center">
     <button id="vbBtn" class="secondary" type="button">Вербалізувати цифри</button>
     <label style="margin:0;display:flex;align-items:center;gap:.4rem;color:#e6e6e6;font-size:.9rem">
@@ -1371,6 +1839,7 @@ textarea.seg-text{min-height:60px}
     <span id="segCount" style="margin-left:auto;color:#9aa0aa;font-size:.85rem">Сегментів: 0</span>
   </div>
   <div class="seg-list" id="segList"></div>
+  <div class="char-count" id="dlgChars">Символів: 0 / 50000</div>
   <p style="font-size:.78rem;color:#6b7280;margin:.6rem 0 0">Без «start_offset_ms» репліки йдуть послідовно; із зазначеним оффсетом — накладаються (поліфонія).</p>
   <div style="margin-top:1rem;display:flex;gap:.75rem;flex-wrap:wrap">
     <button id="synthDlgBtn">Синтезувати діалог</button>
@@ -1453,8 +1922,64 @@ textarea.seg-text{min-height:60px}
 <script>
 const $=id=>document.getElementById(id);
 const status=(m,cls="")=>{const s=$("status");s.textContent=m;s.className="status "+cls};
-let lastBlob=null;
-let dlgSegs=[],dlgAbort=null,lastDlgBlob=null,allVoices=[],dragIdx=null;
+let lastBlob=null,lastExport=null;
+let dlgSegs=[],dlgAbort=null,lastDlgBlob=null,lastDlgExport=null,allVoices=[],dragIdx=null;
+let wsDlg=null,dlgCancelled=false,dlgCurSeg=0;
+let maxText=50000,maxNonstream=50000;
+let singleOver=false,dlgOver=false,dlgCharsTotal=0,singleBusy=false,dlgBusy=false;
+let singleCancelled=false;
+const EXPORT_THRESHOLD=5000;
+
+// Unicode code points (не UTF-16 code units і не байти UTF-8) — як на сервері.
+function cpLen(s){
+  let n=0;
+  for(let i=0;i<s.length;i++){
+    const c=s.charCodeAt(i);
+    if(c>=0xD800&&c<=0xDBFF&&i+1<s.length){
+      const d=s.charCodeAt(i+1);
+      if(d>=0xDC00&&d<=0xDFFF)i++;
+    }
+    n++;
+  }
+  return n;
+}
+const trimTxt=s=>s.replace(/^[ \t\n\r\f\v]+|[ \t\n\r\f\v]+$/g,"");
+
+function updateSingleCount(){
+  const n=cpLen(trimTxt($("text").value));
+  singleOver=maxText>0&&n>maxText;
+  const el=$("charCount");
+  el.classList.toggle("over",singleOver);
+  el.textContent=maxText>0
+    ?`Символів: ${n} / ${maxText}`+(singleOver?` — перевищено на ${n-maxText}`:"")
+    :`Символів: ${n} (без ліміту)`;
+  $("text").classList.toggle("over",singleOver);
+  if(!singleBusy)$("synthBtn").disabled=singleOver;
+  return n;
+}
+
+function updateDlgCount(){
+  let n=0;for(const s of dlgSegs)n+=cpLen(trimTxt(s.text||""));
+  dlgCharsTotal=n;
+  dlgOver=maxText>0&&n>maxText;
+  const el=$("dlgChars");
+  el.classList.toggle("over",dlgOver);
+  el.textContent=maxText>0
+    ?`Символів: ${n} / ${maxText}`+(dlgOver?` — перевищено на ${n-maxText}`:"")
+    :`Символів: ${n} (без ліміту)`;
+  if(!dlgBusy)$("synthDlgBtn").disabled=dlgOver||!dlgSegs.length;
+  return n;
+}
+
+async function loadLimits(){
+  try{
+    const r=await fetch("/healthz");const d=await r.json();
+    if(Number.isFinite(d.max_text_chars))maxText=d.max_text_chars;
+    if(Number.isFinite(d.max_nonstream_chars))maxNonstream=d.max_nonstream_chars;
+  }catch(e){}
+  updateSingleCount();updateDlgCount();
+}
+$("text").addEventListener("input",updateSingleCount);
 
 $("speed").oninput=()=>{$("speedVal").textContent=(+$("speed").value).toFixed(2)};
 
@@ -1481,6 +2006,7 @@ async function loadVoices(preferred){
   }catch(e){status("Не вдалося завантажити голоси: "+e,"err")}
 }
 loadVoices();
+loadLimits();
 $("voice").onchange=updateDel;
 
 // Спільне прев'ю голосу: коротка фраза -> /api/synthesize -> відтворення у playerEl.
@@ -1574,7 +2100,10 @@ loadStress();
 
 // ---------- Діалоговий режим ----------
 function dstatus(m,cls=""){const s=$("statusDlg");s.textContent=m;s.className="status "+cls}
-function updateSegCount(){$("segCount").textContent="Сегментів: "+dlgSegs.length}
+function updateSegCount(){
+  $("segCount").textContent="Сегментів: "+dlgSegs.length;
+  updateDlgCount();
+}
 function setDlgProgress(pct,label){
   const box=$("progDlg");box.classList.add("on");
   $("progFillDlg").style.width=Math.max(0,Math.min(100,pct))+"%";
@@ -1618,7 +2147,7 @@ function renderSegs(){
     const ta=document.createElement("textarea");
     ta.className="seg-text";ta.rows=2;ta.placeholder="Текст репліки…";
     ta.value=seg.text||"";
-    ta.oninput=()=>{dlgSegs[idx].text=ta.value};
+    ta.oninput=()=>{dlgSegs[idx].text=ta.value;updateDlgCount()};
     item.appendChild(ta);
 
     const row=document.createElement("div");row.className="row";
@@ -1712,16 +2241,89 @@ function dlgPayload(){
   });
 }
 
-async function synthDialogue(){
-  const segs=dlgPayload();
-  if(!segs.length){dstatus("Додайте хоча б один сегмент","err");return}
-  if(segs.some(x=>!x.text)){dstatus("У кожному сегменті має бути текст","err");return}
-  dlgAbort=new AbortController();
-  lastDlgBlob=null;
-  $("synthDlgBtn").disabled=true;$("cancelDlgBtn").disabled=false;$("dlDlgBtn").disabled=true;
-  dstatus("Синтез діалогу…","");
-  setDlgProgress(0,"Синтез…");
+function finishDlgUI(){
+  wsDlg=null;dlgBusy=false;
+  $("synthDlgBtn").disabled=dlgOver||!dlgSegs.length;
+  $("cancelDlgBtn").disabled=true;
+  hideDlgProgress();
+}
+
+// Основний шлях діалогу: WS /api/ws/synthesize (прогрес, cancel, export великих
+// текстів на диск сервера без накопичення PCM у пам'яті браузера).
+function synthDialogueViaWS(segs,wantExport){
+  const proto=location.protocol==="https:"?"wss:":"ws:";
+  const ws=new WebSocket(`${proto}//${location.host}/api/ws/synthesize`);
+  ws.binaryType="arraybuffer";
+  const chunks=[];let sampleRate=24000,finished=false;
+  wsDlg=ws;dlgCurSeg=0;
+  ws.onopen=()=>{
+    if(dlgCancelled){dstatus("Скасовано","");finished=true;try{ws.close()}catch{};hideDlgProgress();finishDlgUI();return}
+    ws.send(JSON.stringify({dialogue:true,segments:segs,export:wantExport}));
+  };
+  ws.onmessage=ev=>{
+    if(typeof ev.data==="string"){
+      let d;try{d=JSON.parse(ev.data)}catch{return}
+      if(d.progress){
+        const p=d.progress,tot=segs.length||1;
+        if(p.phase==="segment"){
+          dlgCurSeg=p.current|0;
+          const pt=p.total|0||tot;
+          setDlgProgress(Math.round(((dlgCurSeg-1)/pt)*100),`Сегмент ${dlgCurSeg}/${pt}: синтез…`);
+        }else{
+          const base=Math.max(0,dlgCurSeg-1);
+          if(p.phase==="synth"&&p.total>0){
+            const pct=Math.min(100,Math.round(((base+(p.current/p.total))/tot)*100));
+            setDlgProgress(pct,`Сегмент ${dlgCurSeg}/${tot}: синтез ${p.current}/${p.total} частин`);
+          }else{
+            setDlgProgress(Math.round((base/tot)*100),
+              `Сегмент ${dlgCurSeg}/${tot}: ${PHASE_UA[p.phase]||p.phase}`);
+          }
+        }
+        return;
+      }
+      if(d.error){finished=true;dstatus(d.error,"err");hideDlgProgress();try{ws.close()}catch{}finishDlgUI();return}
+      if(d.done){
+        finished=true;
+        if(dlgCancelled||d.cancelled){dstatus("Скасовано","");hideDlgProgress();try{ws.close()}catch{}finishDlgUI();return}
+        if(!d.export&&!chunks.length){dstatus("Сервер повернув порожній аудіопотік","err");hideDlgProgress();try{ws.close()}catch{}finishDlgUI();return}
+        const pl=$("playerDlg");
+        if(d.export){
+          lastDlgExport=d.export;lastDlgBlob=null;
+          pl.src=d.export.url;
+        }else{
+          lastDlgExport=null;lastDlgBlob=pcmChunksToWav(chunks,sampleRate);
+          pl.src=URL.createObjectURL(lastDlgBlob);
+        }
+        pl.style.display="";pl.play().catch(()=>{});
+        $("dlDlgBtn").disabled=false;
+        dstatus(`Готово: ${d.duration_sec.toFixed(2)} с · ${segs.length} сегм. · `+
+                `${(sampleRate/1000)} kHz`+(d.export?` · WAV на сервері (${(d.export.bytes/1048576).toFixed(1)} МБ)` : ""),"ok");
+        try{ws.close()}catch{}
+        finishDlgUI();
+        return;
+      }
+      return;
+    }
+    chunks.push(ev.data);
+  };
+  ws.onerror=()=>{};
+  ws.onclose=()=>{
+    if(finished)return;
+    wsDlg=null;
+    if(dlgCancelled){dstatus("Скасовано","");hideDlgProgress();finishDlgUI();return}
+    if(wantExport||dlgCharsTotal>EXPORT_THRESHOLD){
+      dstatus("З'єднання обірвано під час експорту діалогу. Спробуйте ще раз.","err");
+      hideDlgProgress();finishDlgUI();return;
+    }
+    dstatus("З'єднання обірвано — пробую без стрімінгу…","");
+    synthDialogueViaHttp(segs);
+  };
+}
+
+// Fallback: HTTP /api/synthesize_dialogue (sync, без прогресу).
+async function synthDialogueViaHttp(segs){
   const t0=performance.now();
+  dlgAbort=new AbortController();
   try{
     const r=await fetch("/api/synthesize_dialogue",{method:"POST",
       headers:{"Content-Type":"application/json"},
@@ -1729,11 +2331,11 @@ async function synthDialogue(){
       signal:dlgAbort.signal});
     const d=await r.json();
     if(!r.ok){dstatus(d.detail||("HTTP "+r.status),"err");hideDlgProgress();return}
+    lastDlgExport=null;
     lastDlgBlob=b64ToBlob(d.audio_base64);
     const url=URL.createObjectURL(lastDlgBlob);
     const pl=$("playerDlg");pl.src=url;pl.style.display="";pl.play().catch(()=>{});
     $("dlDlgBtn").disabled=false;
-    setDlgProgress(100,"Готово");
     const el=((performance.now()-t0)/1000).toFixed(2);
     dstatus("Готово: "+d.duration_sec.toFixed(2)+" с · "+d.segments.length+
             " сегм. · "+(d.sample_rate/1000)+" kHz ("+el+" с)","ok");
@@ -1742,9 +2344,25 @@ async function synthDialogue(){
     else dstatus("Помилка: "+e,"err");
     hideDlgProgress();
   }finally{
-    dlgAbort=null;
-    $("synthDlgBtn").disabled=false;$("cancelDlgBtn").disabled=true;
+    dlgAbort=null;finishDlgUI();
   }
+}
+
+function synthDialogue(){
+  if(dlgBusy)return;
+  const segs=dlgPayload();
+  if(!segs.length){dstatus("Додайте хоча б один сегмент","err");return}
+  if(segs.some(x=>!x.text)){dstatus("У кожному сегменті має бути текст","err");return}
+  const n=updateDlgCount();
+  if(dlgOver){dstatus(`Текст задовгий: ${n} / ${maxText} символів`,"err");return}
+  dlgBusy=true;dlgCancelled=false;dlgCurSeg=0;wsDlg=null;dlgAbort=null;
+  lastDlgBlob=null;lastDlgExport=null;
+  $("synthDlgBtn").disabled=true;$("cancelDlgBtn").disabled=false;$("dlDlgBtn").disabled=true;
+  dstatus("Синтез діалогу…","");
+  setDlgProgress(0,"Синтез…");
+  // Діалог завжди через файловий експорт: підтримує поліфонію (start_offset_ms)
+  // і не накопичує PCM у памʼяті браузера незалежно від довжини.
+  synthDialogueViaWS(segs,true);
 }
 
 async function importDialogue(file){
@@ -1773,9 +2391,21 @@ $("clearSegBtn").onclick=()=>{
 };
 $("synthDlgBtn").onclick=synthDialogue;
 $("cancelDlgBtn").onclick=()=>{
-  if(dlgAbort){dlgAbort.abort();$("cancelDlgBtn").disabled=true;$("progLabelDlg").textContent="Скасування…"}
+  dlgCancelled=true;
+  $("cancelDlgBtn").disabled=true;
+  $("progLabelDlg").textContent="Скасування…";
+  if(wsDlg&&wsDlg.readyState===WebSocket.OPEN){
+    try{wsDlg.send(JSON.stringify({cancel:true}))}catch(e){}
+  }
+  if(dlgAbort)dlgAbort.abort();
 };
 $("dlDlgBtn").onclick=()=>{
+  if(lastDlgExport){
+    const a=document.createElement("a");
+    a.href=lastDlgExport.url;a.download=lastDlgExport.filename||"dialogue.wav";
+    document.body.appendChild(a);a.click();a.remove();
+    return;
+  }
   if(!lastDlgBlob)return;
   const a=document.createElement("a");
   a.href=URL.createObjectURL(lastDlgBlob);a.download="dialogue.wav";a.click();
@@ -1799,6 +2429,7 @@ $("vbBtn").onclick=async()=>{
     const d=await r.json();
     if(!r.ok){$("vbStatus").textContent=d.detail||("HTTP "+r.status);$("vbStatus").className="status err";return}
     $("text").value=d.text;
+    updateSingleCount();
     $("vbStatus").textContent=d.changed?"Цифри розгорнуто":"Цифр не знайдено";
     $("vbStatus").className="status ok";
   }catch(e){$("vbStatus").textContent="Помилка: "+e;$("vbStatus").className="status err"}
@@ -1839,11 +2470,13 @@ function setProgress(phase,current,total){
 }
 function hideProgress(){$("prog").classList.remove("on");$("progFill").style.width="0%";$("progLabel").textContent=""}
 
-let wsSynth=null;
+let wsSynth=null,singleAbort=null;
 function finishSynthUI(){
-  $("synthBtn").disabled=false;$("cancelBtn").disabled=true;wsSynth=null;hideProgress();
+  singleBusy=false;
+  $("synthBtn").disabled=singleOver;$("cancelBtn").disabled=true;wsSynth=null;hideProgress();
 }
 function playPcmChunks(chunks,sampleRate){
+  lastExport=null;
   lastBlob=pcmChunksToWav(chunks,sampleRate);
   const url=URL.createObjectURL(lastBlob);
   const p=$("player");p.src=url;p.style.display="";p.play().catch(()=>{});
@@ -1851,15 +2484,22 @@ function playPcmChunks(chunks,sampleRate){
 }
 
 // Основний шлях: WS /api/ws/synthesize (бінарні PCM-чанки + прогрес + cancel).
+// Для великих текстів (> EXPORT_THRESHOLD) просимо сервер писати WAV на диск
+// (export:true) — браузер не накопичує PCM-чанки, а відтворює/завантажує потік.
 function synthViaWS(text){
   const proto=location.protocol==="https:"?"wss:":"ws:";
   const ws=new WebSocket(`${proto}//${location.host}/api/ws/synthesize`);
   ws.binaryType="arraybuffer";
   const chunks=[];let sampleRate=24000,finished=false;
+  const wantExport=cpLen(text)>EXPORT_THRESHOLD;
   wsSynth=ws;
-  ws.onopen=()=>ws.send(JSON.stringify({
-    text,voice:$("voice").value,speed:+$("speed").value,auto_verbalize:$("vbMode").value
-  }));
+  ws.onopen=()=>{
+    if(singleCancelled){status("Скасовано","");finished=true;try{ws.close()}catch{};finishSynthUI();return}
+    ws.send(JSON.stringify({
+      text,voice:$("voice").value,speed:+$("speed").value,auto_verbalize:$("vbMode").value,
+      export:wantExport
+    }));
+  };
   ws.onmessage=ev=>{
     if(typeof ev.data==="string"){
       let d;try{d=JSON.parse(ev.data)}catch{return}
@@ -1867,10 +2507,18 @@ function synthViaWS(text){
       if(d.error){status(d.error,"err");finished=true;ws.close();finishSynthUI();return}
       if(d.done){
         finished=true;
-        if(d.cancelled){status("Скасовано","");finishSynthUI();return}
-        if(!chunks.length){status("Сервер повернув порожній аудіопотік","err");finishSynthUI();return}
-        playPcmChunks(chunks,sampleRate);
-        status(`Готово: ${d.duration_sec.toFixed(2)}с · ${$("voice").value} · 24 kHz`,"ok");
+        if(singleCancelled||d.cancelled){status("Скасовано","");finishSynthUI();return}
+        if(d.export){
+          lastExport=d.export;lastBlob=null;
+          const p=$("player");p.src=d.export.url;p.style.display="";p.play().catch(()=>{});
+          $("dlBtn").disabled=false;
+          status(`Готово: ${d.duration_sec.toFixed(2)}с · ${$("voice").value} · 24 kHz · `+
+                 `WAV на сервері (${(d.export.bytes/1048576).toFixed(1)} МБ)`,"ok");
+        }else{
+          if(!chunks.length){status("Сервер повернув порожній аудіопотік","err");finishSynthUI();return}
+          playPcmChunks(chunks,sampleRate);
+          status(`Готово: ${d.duration_sec.toFixed(2)}с · ${$("voice").value} · 24 kHz`,"ok");
+        }
         finishSynthUI();
       }
       return;
@@ -1880,6 +2528,13 @@ function synthViaWS(text){
   ws.onerror=()=>{};
   ws.onclose=()=>{
     if(finished)return;
+    if(singleCancelled){status("Скасовано","");finishSynthUI();return}
+    if(wantExport){
+      // Великий текст не дублюємо через /api/synthesize: там повний WAV/base64
+      // тримається в памʼяті сервера й браузера.
+      status("З'єднання обірвано під час експорту великого тексту. Спробуйте ще раз.","err");
+      finishSynthUI();return;
+    }
     status("З'єднання обірвано — пробую без стрімінгу…","");
     synthViaHttp(text);
   };
@@ -1887,34 +2542,46 @@ function synthViaWS(text){
 
 // Fallback: старий /api/synthesize (sync, без прогресу).
 async function synthViaHttp(text){
+  singleAbort=new AbortController();
   try{
     const r=await fetch("/api/synthesize",{method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({text,voice:$("voice").value,speed:+$("speed").value,format:"wav",auto_verbalize:$("vbMode").value})});
+      body:JSON.stringify({text,voice:$("voice").value,speed:+$("speed").value,format:"wav",auto_verbalize:$("vbMode").value}),
+      signal:singleAbort.signal});
     const d=await r.json();
     if(!r.ok){status(d.detail||("HTTP "+r.status),"err");return}
+    lastExport=null;
     lastBlob=b64ToBlob(d.audio_base64);
     const url=URL.createObjectURL(lastBlob);
     const p=$("player");p.src=url;p.style.display="";p.play().catch(()=>{});
     $("dlBtn").disabled=false;
     status(`Готово: ${d.duration_sec.toFixed(2)}с · ${d.voice} · 24 kHz`,"ok");
-  }catch(e){status("Помилка: "+e,"err")}
-  finally{finishSynthUI()}
+  }catch(e){
+    if(e.name==="AbortError")status("Скасовано","");
+    else status("Помилка: "+e,"err");
+  }
+  finally{singleAbort=null;finishSynthUI()}
 }
 
 $("synthBtn").onclick=()=>{
-  const text=$("text").value.trim();
-  if(text.length<10){status("Текст закороткий (мінімум 10 символів)","err");return}
-  $("synthBtn").disabled=true;$("cancelBtn").disabled=false;
+  if(singleBusy)return;
+  const text=trimTxt($("text").value);
+  const n=updateSingleCount();
+  if(n<10){status("Текст закороткий (мінімум 10 символів)","err");return}
+  if(singleOver){status(`Текст задовгий: ${n} / ${maxText} символів`,"err");return}
+  singleBusy=true;singleCancelled=false;singleAbort=null;lastBlob=null;lastExport=null;
+  $("synthBtn").disabled=true;$("cancelBtn").disabled=false;$("dlBtn").disabled=true;
   status("Синтез…","");
   synthViaWS(text);
 };
 
 $("cancelBtn").onclick=()=>{
+  singleCancelled=true;
+  $("cancelBtn").disabled=true;
+  $("progLabel").textContent="Скасування…";
   if(wsSynth&&wsSynth.readyState===WebSocket.OPEN){
-    wsSynth.send(JSON.stringify({cancel:true}));
-    $("cancelBtn").disabled=true;
-    $("progLabel").textContent="Скасування…";
+    try{wsSynth.send(JSON.stringify({cancel:true}))}catch(e){}
   }
+  if(singleAbort)singleAbort.abort();
 };
 
 const cstatus=(m,cls="")=>{const s=$("cloneStatus");s.textContent=m;s.className="status "+cls};
@@ -1957,8 +2624,15 @@ $("delBtn").onclick=async()=>{
 };
 
 $("dlBtn").onclick=()=>{
+  if(lastExport){
+    const a=document.createElement("a");
+    a.href=lastExport.url;a.download=lastExport.filename||"holos.wav";
+    document.body.appendChild(a);a.click();a.remove();
+    return;
+  }
   if(!lastBlob)return;
   const a=document.createElement("a");a.href=URL.createObjectURL(lastBlob);a.download="holos.wav";a.click();
+  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 };
 </script>
 </body>
@@ -1978,6 +2652,15 @@ int main() {
     std::string voice_encoder = env("HOLOS_VOICE_ENCODER", models + "/voice_encoder.onnx");
     std::string speakers_dir = env("HOLOS_SPEAKERS_DIR", "/app/speakers");
     int threads = env_int("HOLOS_THREADS", 0);
+    g_max_text_chars = env_chars_limit("HOLOS_MAX_TEXT_CHARS", 50000);
+    g_max_nonstream_chars = env_chars_limit("HOLOS_MAX_NONSTREAM_CHARS", 50000);
+    g_export_dir = env("HOLOS_EXPORT_DIR", "/tmp/holos-exports");
+    ensure_export_dir();
+    cleanup_exports(true); // залишки минулого запуску (активних задач ще немає)
+
+    LOG_INFO << "text limits (code points): stream=" << g_max_text_chars
+             << " nonstream=" << g_max_nonstream_chars << " (0 = unlimited); export dir="
+             << g_export_dir;
 
     LOG_INFO << "loading models: trie=" << trie << " vocab=" << vocab
              << " voices=" << voices_json << " onnx=" << onnx
@@ -2014,6 +2697,16 @@ int main() {
         LOG_INFO << "[startup] ready to listen +"
                  << (long long)std::llround(ms_since(g_start)) << "ms";
 
+    // WS-кадри: один JSON-конфіг може містити до max_text_chars code points
+    // (до 4 байт UTF-8 кожен + JSON-обгортка/екранування). Типово 50k → 1 МБ;
+    // для підвищеного ліміту збільшуємо, але не більше 16 МБ.
+    const size_t ws_msg_max =
+        (g_max_text_chars > 0 && g_max_text_chars <= 2 * 1024 * 1024)
+            ? std::min<size_t>(16 * 1024 * 1024,
+                               std::max<size_t>(1024 * 1024,
+                                                g_max_text_chars * 6 + 65536))
+            : 16 * 1024 * 1024;
+
     app()
         .setLogPath("./")
         .setLogLevel(trantor::Logger::kWarn)
@@ -2021,6 +2714,7 @@ int main() {
         // 24 МБ тіла = WAV до 16 МБ після base64-інфляції (~4/3).
         .setClientMaxBodySize(24 * 1024 * 1024)
         .setClientMaxMemoryBodySize(24 * 1024 * 1024)
+        .setClientMaxWebSocketMessageSize(ws_msg_max)
         .addListener(host, port)
         .registerHandler("/",
             [](const HttpRequestPtr&, std::function<void(const HttpResponsePtr&)>&& cb) {
@@ -2052,6 +2746,11 @@ int main() {
                 j["stress"] = "dictionary-accentor";
                 j["voices"] = (int)g_engine.voice_names.size();
                 j["cloning"] = g_engine.cloning_ready();
+                // Ліміти довжини тексту в Unicode code points (0 = без ліміту):
+                // max_text_chars — стрімінгові шляхи (WS / stream:true);
+                // max_nonstream_chars — шляхи, що тримають WAV/base64 у пам'яті.
+                j["max_text_chars"] = (Json::UInt64)g_max_text_chars;
+                j["max_nonstream_chars"] = (Json::UInt64)g_max_nonstream_chars;
                 if (g_engine.synth->mode() == holos::SynthesizerMode::Bundle) {
                     j["model_format"] = "bundle";
                     if (auto sr = g_engine.synth->sample_rate()) j["sample_rate"] = (int)*sr;
@@ -2104,6 +2803,12 @@ int main() {
         .registerHandler("/v1/audio/speech", &handle_openai_speech, {Post})
         .registerHandler("/api/synthesize", &handle_synthesize, {Post})
         .registerHandler("/api/synthesize_dialogue", &handle_synthesize_dialogue, {Post})
+        .registerHandler("/api/exports/{1}",
+            [](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb,
+               std::string id) {
+                handle_export_download(req, id, std::move(cb));
+            },
+            {Get})
         .registerHandler("/api/verbalize",
             [](const HttpRequestPtr& req, std::function<void(const HttpResponsePtr&)>&& cb) {
                 // Вербалізація цифр/дат/часу: mode=neural|rule (типово neural).

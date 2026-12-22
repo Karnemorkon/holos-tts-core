@@ -1,5 +1,9 @@
 # M0: мінімальні тести. Golden-тести PCM (порівняння з Python) — M1.
 if(TARGET holos_core)
+  add_executable(test_text_limits test_text_limits.cpp)
+  target_include_directories(test_text_limits PRIVATE ${CMAKE_SOURCE_DIR}/src)
+  add_test(NAME text_limits COMMAND test_text_limits)
+
   add_executable(test_stress_dictionary test_stress_dictionary.cpp)
   target_link_libraries(test_stress_dictionary PRIVATE holos_core)
   add_test(NAME stress_dictionary COMMAND test_stress_dictionary "${CMAKE_SOURCE_DIR}/models/stress.trie")

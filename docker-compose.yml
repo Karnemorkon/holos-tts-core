@@ -34,6 +34,11 @@ services:
       - HOLOS_VERBALIZER_DIR=/app/models/verbalizer/gemma-int8
       - HOLOS_PORT=8004
       - HOLOS_THREADS=${HOLOS_THREADS:-0}
+      # Ліміти тексту в Unicode code points (0 = без ліміту); default 50000.
+      - HOLOS_MAX_TEXT_CHARS=${HOLOS_MAX_TEXT_CHARS:-50000}
+      - HOLOS_MAX_NONSTREAM_CHARS=${HOLOS_MAX_NONSTREAM_CHARS:-50000}
+      # Тимчасові WAV-експорти великих текстів із Web UI (TTL 6 год).
+      - HOLOS_EXPORT_DIR=${HOLOS_EXPORT_DIR:-/tmp/holos-exports}
       # клоновані голоси (speakers/*.npy), writable volume
       - HOLOS_SPEAKERS_DIR=/app/speakers
     volumes:
