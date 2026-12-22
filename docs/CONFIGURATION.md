@@ -50,6 +50,67 @@
   прибираються автоматично; при очищенні чіпаються лише власні файли
   `<32 hex>.wav/.part`, тож теку можна монтувати й у спільний каталог.
 
+## Портативні збірки: Windows та AppImage
+
+Окремого поля в GUI чи конфіг-файлу для лімітів немає: вони задаються змінними
+середовища, які десктопний лаунчер (Tauri) успадковує й передає sidecar-серверу.
+Після повного перезапуску застосунку Web UI читає нові значення з `/healthz`.
+
+**Windows-інсталятор (NSIS)** — постійно для користувача:
+
+```powershell
+setx HOLOS_MAX_TEXT_CHARS 200000
+setx HOLOS_MAX_NONSTREAM_CHARS 200000
+setx HOLOS_EXPORT_DIR "$env:LOCALAPPDATA\holos-tts\exports"
+```
+
+Разова зміна без `setx`:
+
+```powershell
+$env:HOLOS_MAX_TEXT_CHARS = "200000"
+$env:HOLOS_MAX_NONSTREAM_CHARS = "200000"
+$env:HOLOS_EXPORT_DIR = "$env:LOCALAPPDATA\holos-tts\exports"
+& "$env:LOCALAPPDATA\HolosTTS\holos-tts.exe"
+```
+
+Типово інсталятор ставить застосунок у `%LOCALAPPDATA%\HolosTTS\holos-tts.exe`;
+логи — `%LOCALAPPDATA%\holos-tts\logs\sidecar.log`. На Windows варто явно задати
+`HOLOS_EXPORT_DIR`: типовий `/tmp/holos-exports` там означає `C:\tmp\holos-exports`,
+куди звичайний користувач може не мати права писати.
+
+**AppImage** — разово з термінала:
+
+```bash
+HOLOS_MAX_TEXT_CHARS=200000 \
+HOLOS_MAX_NONSTREAM_CHARS=200000 \
+HOLOS_EXPORT_DIR="$HOME/.local/share/holos-tts-core/exports" \
+./holos-tts-core-0.8.10-x86_64.AppImage
+```
+
+Постійно для запуску з меню/ярлика — `~/.config/environment.d/90-holos.conf`
+(системи із systemd, після чого перезайти в сеанс):
+
+```ini
+HOLOS_MAX_TEXT_CHARS=200000
+HOLOS_MAX_NONSTREAM_CHARS=200000
+HOLOS_EXPORT_DIR=/home/ВАШ_КОРИСТУВАЧ/.local/share/holos-tts-core/exports
+```
+
+або wrapper-скрипт (не залежить від DE):
+
+```bash
+#!/bin/sh
+export HOLOS_MAX_TEXT_CHARS=200000
+export HOLOS_MAX_NONSTREAM_CHARS=200000
+export HOLOS_EXPORT_DIR="$HOME/.local/share/holos-tts-core/exports"
+exec "$HOME/Applications/holos-tts-core-0.8.10-x86_64.AppImage" "$@"
+```
+
+Логи AppImage — `~/.local/share/holos-tts-core/logs/sidecar.log` (або під
+`XDG_DATA_HOME`). В обох збірках у логах буде рядок
+`text limits (code points): stream=... nonstream=...`, а лічильник у Web UI покаже
+новий ліміт.
+
 ## Теги образів
 
 | Тег | Архітектури | Для чого |

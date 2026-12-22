@@ -26,6 +26,8 @@ chmod +x holos-tts-core-0.8.10-x86_64.AppImage
 - Закриття вікна зупиняє сервер; логи сайдкара —
   `~/.local/share/holos-tts-core/logs/sidecar.log`.
 - `HOLOS_PORT` — фіксований порт; `XDG_DATA_HOME` — інший каталог даних.
+- Ліміти тексту (env): `HOLOS_MAX_TEXT_CHARS=200000 ./holos-tts-core-0.8.10-x86_64.AppImage`
+  (постійні приклади для AppImage й Windows — у [CONFIGURATION.md](CONFIGURATION.md)).
 
 ### Особливості середовищ
 
@@ -64,10 +66,11 @@ cd holos-tts-core
 .\holos-tts-core-0.8.10-windows-x64-setup.exe
 ```
 
-Інсталятор ставить застосунок у каталог користувача, створює ярлики та одразу
-запускає GUI. DLL ONNX Runtime лежать **поруч із** `HolosTTS.exe` і
-`holos-server.exe`, тому старі `onnxruntime.dll` із `PATH` або робочого каталогу
-не підхоплюються.
+Інсталятор ставить застосунок у каталог користувача (`%LOCALAPPDATA%\HolosTTS\`),
+створює ярлики та одразу запускає GUI. DLL ONNX Runtime лежать **поруч із**
+`holos-tts.exe` і `holos-server.exe`, тому старі `onnxruntime.dll` із `PATH` або
+робочого каталогу не підхоплюються. Ліміти тексту задаються змінними середовища
+(`setx HOLOS_MAX_TEXT_CHARS 200000` тощо — див. [CONFIGURATION.md](CONFIGURATION.md)).
 
 ### Портативний ZIP
 

@@ -45,6 +45,85 @@
   переконайтеся, що під `HOLOS_EXPORT_DIR` достатньо місця (у Docker краще змонтувати
   окремий volume).
 
+## Як підняти ліміт у Windows-інсталяторі або AppImage
+
+Окремого поля в GUI чи конфіг-файлу для лімітів немає — вони задаються змінними
+середовища, які десктопний лаунчер (Tauri) успадковує й передає sidecar-серверу.
+Web UI після запуску читає `/healthz`, тому лічильник одразу показує новий ліміт.
+Зміни діють після повного перезапуску застосунку.
+
+| Змінна | Що обмежує | Типово |
+|---|---|---|
+| `HOLOS_MAX_TEXT_CHARS` | Web UI, WebSocket, `/v1/audio/speech` зі `stream: true` | `50000` |
+| `HOLOS_MAX_NONSTREAM_CHARS` | `/api/synthesize`, HTTP-діалог, OpenAI без стріму | `50000` |
+| `HOLOS_EXPORT_DIR` | тимчасові WAV для великих текстів у UI (`export: true`) | `/tmp/holos-exports` |
+
+`0` = без ліміту (мінімум 10 символів для одиночного тексту лишається). Значення
+рахуються в Unicode code points. Для UI достатньо `HOLOS_MAX_TEXT_CHARS`, для API
+краще задати обидві.
+
+**Windows-інсталятор (NSIS)** — постійно для користувача:
+
+```powershell
+setx HOLOS_MAX_TEXT_CHARS 200000
+setx HOLOS_MAX_NONSTREAM_CHARS 200000
+setx HOLOS_EXPORT_DIR "$env:LOCALAPPDATA\holos-tts\exports"
+```
+
+Перезапустіть HolosTTS; якщо ярлик бачить старі значення — вийдіть із сеансу Windows
+або перезапустіть Explorer. Разова зміна без `setx` — запуск із PowerShell:
+
+```powershell
+$env:HOLOS_MAX_TEXT_CHARS = "200000"
+$env:HOLOS_MAX_NONSTREAM_CHARS = "200000"
+$env:HOLOS_EXPORT_DIR = "$env:LOCALAPPDATA\holos-tts\exports"
+& "$env:LOCALAPPDATA\HolosTTS\holos-tts.exe"
+```
+
+Типово інсталятор ставить застосунок у `%LOCALAPPDATA%\HolosTTS\` (якщо під час
+встановлення обрано інший каталог — підставте свій шлях). На Windows варто явно
+задати `HOLOS_EXPORT_DIR`: типовий `/tmp/holos-exports` там означає
+`C:\tmp\holos-exports`, куди звичайний користувач може не мати права писати.
+
+**AppImage** — разово з термінала:
+
+```bash
+HOLOS_MAX_TEXT_CHARS=200000 \
+HOLOS_MAX_NONSTREAM_CHARS=200000 \
+HOLOS_EXPORT_DIR="$HOME/.local/share/holos-tts-core/exports" \
+./holos-tts-core-0.8.10-x86_64.AppImage
+```
+
+Щоб діяло при запуску з меню/ярлика, створіть `~/.config/environment.d/90-holos.conf`
+(системи із systemd):
+
+```ini
+HOLOS_MAX_TEXT_CHARS=200000
+HOLOS_MAX_NONSTREAM_CHARS=200000
+HOLOS_EXPORT_DIR=/home/ВАШ_КОРИСТУВАЧ/.local/share/holos-tts-core/exports
+```
+
+і перезайдіть у сеанс. Надійніша альтернатива без залежності від DE — невеликий
+wrapper-скрипт:
+
+```bash
+#!/bin/sh
+export HOLOS_MAX_TEXT_CHARS=200000
+export HOLOS_MAX_NONSTREAM_CHARS=200000
+export HOLOS_EXPORT_DIR="$HOME/.local/share/holos-tts-core/exports"
+exec "$HOME/Applications/holos-tts-core-0.8.10-x86_64.AppImage" "$@"
+```
+
+Зробіть його виконуваним (`chmod +x`) і запускайте замість AppImage. Типовий
+`/tmp/holos-exports` в AppImage зазвичай працює; змінюйте шлях, якщо `/tmp`
+обмежений.
+
+**Перевірка:** у Web UI лічильник покаже `Символів: 0 / 200000` або
+`Символів: 0 (без ліміту)`; у логах sidecar буде рядок
+`text limits (code points): stream=... nonstream=...` (Windows:
+`%LOCALAPPDATA%\holos-tts\logs\sidecar.log`; AppImage:
+`~/.local/share/holos-tts-core/logs/sidecar.log`).
+
 ## Перевірка
 
 - Unit: `test_text_limits` + ctest 82/82 (3 golden skipped).
