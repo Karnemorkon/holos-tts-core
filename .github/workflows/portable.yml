@@ -336,6 +336,7 @@ jobs:
           }
 
       - name: Cache vcpkg packages
+        id: vcpkg-cache
         uses: actions/cache@v4
         with:
           path: C:\vcpkg\installed
@@ -488,7 +489,9 @@ jobs:
           path: holos-tts-core-*-windows-x64.zip
 
       - name: Save vcpkg cache
-        if: always()
+        # Only save when this ref missed the cache (e.g. main was cold).
+        # On hits from main, saving would duplicate ~400 MB under the tag ref.
+        if: always() && steps.vcpkg-cache.outputs.cache-hit != 'true'
         continue-on-error: true
         uses: actions/cache/save@v4
         with:
@@ -520,6 +523,7 @@ jobs:
           }
 
       - name: Cache vcpkg packages
+        id: vcpkg-cache
         uses: actions/cache@v4
         with:
           path: C:\vcpkg\installed
