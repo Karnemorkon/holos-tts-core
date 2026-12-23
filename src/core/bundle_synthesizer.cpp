@@ -16,6 +16,7 @@ namespace holos {
 constexpr int64_t kVoiceDim = 256;
 constexpr float kStreamSilenceMarginSeconds = 0.010f;
 constexpr size_t kStreamFadeInSamples = 120;
+constexpr size_t kStreamFadeOutSamples = 120;
 
 // Helper to convert vector<string> to const char* const*
 static std::vector<const char*> to_cstr_vec(const std::vector<std::string>& vec) {
@@ -410,7 +411,10 @@ struct BundleSynthesizer::Impl {
         std::vector<float> source_signal(src_tensor, src_tensor + src_count);
         
         size_t skip_samples = stream_silence_skip(enc.durations, step, bundle->sample_rate());
-        size_t fade_remaining = (skip_samples > 0) ? kStreamFadeInSamples : 0;
+        // Короткий fade-in на початку кожної фонемної частини (навіть без
+        // обрізання тиші) і fade-out у кінці — щоб склейка з паузою між
+        // реченнями не давала клацань (Issue #18).
+        size_t fade_remaining = kStreamFadeInSamples;
         size_t faded = 0;
         
         size_t start = 0;
@@ -484,6 +488,14 @@ struct BundleSynthesizer::Impl {
                 }
             }
             
+            if (end == frames && !chunk_audio.empty()) {
+                size_t count = std::min(kStreamFadeOutSamples, chunk_audio.size());
+                size_t base = chunk_audio.size() - count;
+                for (size_t i = 0; i < count; ++i) {
+                    chunk_audio[base + i] *= static_cast<float>(count - i) / static_cast<float>(count);
+                }
+            }
+
             if (!chunk_audio.empty()) {
                 if (!on_chunk(chunk_audio)) return false;
             }

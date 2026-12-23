@@ -404,12 +404,12 @@ struct Engine {
         return holos::float_to_pcm16(audio);
     }
 
-    std::vector<int16_t> synth_part_pcm(const std::string& phonemes, const std::string& voice,
+    // Сирі float-дані однієї фонемної частини (без пікової нормалізації:
+    // потрібна для стрімінгу з єдиним коефіцієнтом на весь потік).
+    std::vector<float> synth_part_audio(const std::string& phonemes, const std::string& voice,
                                         float speed) {
-        const auto v = voice_embedding(voice);
         std::lock_guard<std::mutex> lk(infer_mu);
-        auto audio = synth_part_pcm_impl(phonemes, voice, speed);
-        return holos::float_to_pcm16(audio);
+        return synth_part_pcm_impl(phonemes, voice, speed);
     }
 };
 
@@ -887,7 +887,10 @@ double synth_stream_send(const std::string& text, const std::string& voice, floa
                 ids, voice_emb.data(), speed, holos::StreamingConfig{},
                 [&](const std::vector<float>& chunk) -> bool {
                     if (stopped()) return false;
-                    pcm = holos::float_to_pcm16(chunk);
+                    // Фіксований gain на весь потік: не нормалізуємо кожен
+                    // чанк окремо (інакше тихі хвости/останні часткові чанки
+                    // підсилюються до повної шкали — клацання, Issue #18).
+                    pcm = holos::float_to_pcm16_scaled(chunk, holos::kStreamPcmGain);
                     duration += (double)pcm.size() / holos::kSampleRate;
                     if (first) {
                         if (tm) tm->ttfb_ms = ms_since(t0);
@@ -914,6 +917,16 @@ double synth_stream_send(const std::string& text, const std::string& voice, floa
         }
     };
 
+    auto fade_edges = [](std::vector<float>& a) {
+        constexpr size_t kFade = 120; // 5 мс при 24 кГц
+        const size_t n = std::min(kFade, a.size());
+        for (size_t i = 0; i < n; ++i) {
+            const float g = static_cast<float>(i + 1) / static_cast<float>(kFade);
+            a[i] *= g;
+            a[a.size() - 1 - i] *= g;
+        }
+    };
+
     for (int i = 0; i < total; ++i) {
         if (stopped()) { stopped_flag = true; break; }
         // Тиша між реченнями (частинами) після першої відправленої частини.
@@ -926,13 +939,17 @@ double synth_stream_send(const std::string& text, const std::string& voice, floa
         if (use_stream) {
             if (!stream_part(parts[i], 0)) { stopped_flag = true; break; }
         } else {
-            auto pcm_chunk = g_engine.synth_part_pcm(parts[i], voice, speed);
-            duration += (double)pcm_chunk.size() / holos::kSampleRate;
+            // Той самий фіксований gain, що й для стрімінгу: не нормалізуємо
+            // кожне речення окремо (стрибки гучності між частинами).
+            auto raw_chunk = g_engine.synth_part_audio(parts[i], voice, speed);
+            fade_edges(raw_chunk);
+            pcm = holos::float_to_pcm16_scaled(raw_chunk, holos::kStreamPcmGain);
+            duration += (double)pcm.size() / holos::kSampleRate;
             if (first) {
                 if (tm) tm->ttfb_ms = ms_since(t0);
                 first = false;
             }
-            if (!send_chunk(pcm_chunk.data(), pcm_chunk.size())) {
+            if (!send_chunk(pcm.data(), pcm.size())) {
                 stopped_flag = true;
                 break;
             }
@@ -1738,7 +1755,7 @@ button.voice-preview{background:#2a2f3a;border:1px solid #2a2f3a;border-radius:6
 button.voice-preview:hover{background:#3a3f4a;border-color:#3b82f6}
 button.voice-preview:disabled{opacity:.5;cursor:not-allowed}
 audio{width:100%;margin-top:.75rem}
-.status{margin-top:.75rem;font-size:.85rem;color:#9aa0aa;min-height:1.2em}
+.status{margin-top:.75rem;font-size:.85rem;color:#9aa0aa;min-height:1.2em;overflow-wrap:anywhere}
 .status.err{color:#f87171}
 .status.ok{color:#4ade80}
 .prog{display:none;margin-top:.75rem}
@@ -1819,6 +1836,7 @@ textarea.over{border-color:#f87171}
     <button id="synthBtn">Синтезувати</button>
     <button id="cancelBtn" class="secondary" type="button" disabled>Скасувати</button>
     <button id="dlBtn" class="secondary" disabled>Завантажити WAV</button>
+    <button id="revealBtn" class="secondary" type="button" style="display:none" disabled>Показати в папці</button>
   </div>
   <div class="prog" id="prog">
     <div class="prog-track"><div class="prog-fill" id="progFill"></div></div>
@@ -1845,6 +1863,7 @@ textarea.over{border-color:#f87171}
     <button id="synthDlgBtn">Синтезувати діалог</button>
     <button id="cancelDlgBtn" class="secondary" type="button" disabled>Скасувати</button>
     <button id="dlDlgBtn" class="secondary" disabled>Завантажити WAV</button>
+    <button id="revealDlgBtn" class="secondary" type="button" style="display:none" disabled>Показати в папці</button>
   </div>
   <div class="prog" id="progDlg">
     <div class="prog-track"><div class="prog-fill" id="progFillDlg"></div></div>
@@ -1929,6 +1948,156 @@ let maxText=50000,maxNonstream=50000;
 let singleOver=false,dlgOver=false,dlgCharsTotal=0,singleBusy=false,dlgBusy=false;
 let singleCancelled=false;
 const EXPORT_THRESHOLD=5000;
+
+// ---------- Збереження WAV (браузер / Tauri) ----------
+// У браузері з File System Access API користувач обирає місце; інакше —
+// звичайне завантаження з підказкою, де шукати файл. У Tauri — нативний
+// діалог вибору місця, запис файлу й кнопка «Показати в папці».
+let savedSinglePath=null,savedDlgPath=null,savingSingle=false,savingDlg=false;
+const errText=e=>e&&e.message?e.message:String(e);
+const isTauri=()=>!!(window.__TAURI_INTERNALS__&&typeof window.__TAURI_INTERNALS__.invoke==="function");
+const tauriInvoke=(cmd,args,options)=>{
+  if(!isTauri())return Promise.reject(new Error("Tauri IPC недоступний"));
+  return window.__TAURI_INTERNALS__.invoke(cmd,args,options);
+};
+function saveStatus(which,m,cls=""){if(which==="single")status(m,cls);else dstatus(m,cls)}
+function setReveal(which,path){
+  const btn=which==="single"?$("revealBtn"):$("revealDlgBtn");
+  if(which==="single")savedSinglePath=path||null;else savedDlgPath=path||null;
+  btn.style.display=isTauri()&&path?"":"none";
+  btn.disabled=!path;
+}
+function wavSource(which){
+  const exp=which==="single"?lastExport:lastDlgExport;
+  const blob=which==="single"?lastBlob:lastDlgBlob;
+  const fallback=which==="single"?"holos.wav":"dialogue.wav";
+  if(exp)return {url:exp.url,filename:exp.filename||fallback};
+  if(blob)return {blob,filename:fallback};
+  return null;
+}
+function browserDownloadWav(source,filename,which){
+  try{
+    const href=source.blob?URL.createObjectURL(source.blob):source.url;
+    const a=document.createElement("a");
+    a.href=href;a.download=filename;a.rel="noopener";
+    document.body.appendChild(a);a.click();a.remove();
+    if(source.blob)setTimeout(()=>URL.revokeObjectURL(href),60000);
+    saveStatus(which,
+      `WAV передано на завантаження браузеру: ${filename}. `+
+      `Якщо файл не видно, відкрийте список завантажень (Ctrl+J або Cmd+Shift+J) чи папку «Завантаження».`,"ok");
+    return true;
+  }catch(e){
+    saveStatus(which,"Не вдалося завантажити WAV: "+errText(e),"err");
+    return false;
+  }
+}
+async function saveWavBrowser(source,filename,which){
+  if(typeof window.showSaveFilePicker==="function"){
+    let handle;
+    try{
+      handle=await window.showSaveFilePicker({
+        suggestedName:filename,
+        types:[{description:"WAV аудіо",accept:{"audio/wav":[".wav"]}}]
+      });
+    }catch(e){
+      if(e&&e.name==="AbortError"){
+        saveStatus(which,"Збереження скасовано","");
+        return false;
+      }
+      return browserDownloadWav(source,filename,which);
+    }
+    let writable=null;
+    try{
+      writable=await handle.createWritable();
+      if(source.blob){
+        await writable.write(source.blob);
+        await writable.close();
+        writable=null;
+      }else{
+        const r=await fetch(source.url);
+        if(!r.ok)throw new Error("HTTP "+r.status);
+        if(r.body){
+          await r.body.pipeTo(writable);
+        }else{
+          await writable.write(await r.blob());
+          await writable.close();
+        }
+        writable=null;
+      }
+      saveStatus(which,`WAV збережено: ${handle.name}`,"ok");
+      return true;
+    }catch(e){
+      if(writable){try{await writable.abort()}catch{}}
+      saveStatus(which,"Не вдалося зберегти WAV: "+errText(e),"err");
+      return false;
+    }
+  }
+  return browserDownloadWav(source,filename,which);
+}
+async function saveWavDesktop(source,filename,which){
+  let path;
+  try{
+    path=await tauriInvoke("choose_wav_save_path",{defaultName:filename});
+  }catch(e){
+    saveStatus(which,"Не вдалося відкрити діалог збереження: "+errText(e),"err");
+    return false;
+  }
+  if(!path){
+    saveStatus(which,"Збереження скасовано","");
+    return false;
+  }
+  saveStatus(which,"Збереження WAV…","");
+  let bytes;
+  try{
+    if(source.blob){
+      bytes=new Uint8Array(await source.blob.arrayBuffer());
+    }else{
+      const r=await fetch(source.url);
+      if(!r.ok)throw new Error("HTTP "+r.status);
+      bytes=new Uint8Array(await r.arrayBuffer());
+    }
+  }catch(e){
+    saveStatus(which,"Не вдалося отримати WAV: "+errText(e),"err");
+    return false;
+  }
+  try{
+    const saved=await tauriInvoke("write_wav_file",bytes,
+      {headers:{path:encodeURIComponent(path)}});
+    const full=typeof saved==="string"&&saved?saved:path;
+    setReveal(which,full);
+    saveStatus(which,`WAV збережено: ${full}`,"ok");
+    return true;
+  }catch(e){
+    saveStatus(which,"Не вдалося записати WAV: "+errText(e),"err");
+    return false;
+  }
+}
+async function saveWav(which){
+  if(which==="single"&&savingSingle||which==="dialogue"&&savingDlg)return;
+  const source=wavSource(which);
+  if(!source){saveStatus(which,"Немає готового WAV для збереження","err");return}
+  const btn=which==="single"?$("dlBtn"):$("dlDlgBtn");
+  if(which==="single")savingSingle=true;else savingDlg=true;
+  btn.disabled=true;
+  try{
+    if(isTauri())await saveWavDesktop(source,source.filename,which);
+    else await saveWavBrowser(source,source.filename,which);
+  }finally{
+    if(which==="single")savingSingle=false;else savingDlg=false;
+    const busy=which==="single"?singleBusy:dlgBusy;
+    btn.disabled=busy||!wavSource(which);
+  }
+}
+async function revealSaved(which){
+  const path=which==="single"?savedSinglePath:savedDlgPath;
+  if(!path||!isTauri())return;
+  try{
+    await tauriInvoke("reveal_wav_file",{path});
+    saveStatus(which,`Відкрито папку з файлом: ${path}`,"ok");
+  }catch(e){
+    saveStatus(which,"Не вдалося відкрити папку: "+errText(e),"err");
+  }
+}
 
 // Unicode code points (не UTF-16 code units і не байти UTF-8) — як на сервері.
 function cpLen(s){
@@ -2356,7 +2525,7 @@ function synthDialogue(){
   const n=updateDlgCount();
   if(dlgOver){dstatus(`Текст задовгий: ${n} / ${maxText} символів`,"err");return}
   dlgBusy=true;dlgCancelled=false;dlgCurSeg=0;wsDlg=null;dlgAbort=null;
-  lastDlgBlob=null;lastDlgExport=null;
+  lastDlgBlob=null;lastDlgExport=null;setReveal("dialogue",null);
   $("synthDlgBtn").disabled=true;$("cancelDlgBtn").disabled=false;$("dlDlgBtn").disabled=true;
   dstatus("Синтез діалогу…","");
   setDlgProgress(0,"Синтез…");
@@ -2399,18 +2568,8 @@ $("cancelDlgBtn").onclick=()=>{
   }
   if(dlgAbort)dlgAbort.abort();
 };
-$("dlDlgBtn").onclick=()=>{
-  if(lastDlgExport){
-    const a=document.createElement("a");
-    a.href=lastDlgExport.url;a.download=lastDlgExport.filename||"dialogue.wav";
-    document.body.appendChild(a);a.click();a.remove();
-    return;
-  }
-  if(!lastDlgBlob)return;
-  const a=document.createElement("a");
-  a.href=URL.createObjectURL(lastDlgBlob);a.download="dialogue.wav";a.click();
-  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-};
+$("dlDlgBtn").onclick=()=>saveWav("dialogue");
+$("revealDlgBtn").onclick=()=>revealSaved("dialogue");
 $("exportDlgBtn").onclick=()=>{
   const blob=new Blob([JSON.stringify({segments:dlgPayload()},null,2)],{type:"application/json"});
   const a=document.createElement("a");
@@ -2569,6 +2728,7 @@ $("synthBtn").onclick=()=>{
   if(n<10){status("Текст закороткий (мінімум 10 символів)","err");return}
   if(singleOver){status(`Текст задовгий: ${n} / ${maxText} символів`,"err");return}
   singleBusy=true;singleCancelled=false;singleAbort=null;lastBlob=null;lastExport=null;
+  setReveal("single",null);
   $("synthBtn").disabled=true;$("cancelBtn").disabled=false;$("dlBtn").disabled=true;
   status("Синтез…","");
   synthViaWS(text);
@@ -2623,17 +2783,8 @@ $("delBtn").onclick=async()=>{
   }catch(e){status("Помилка: "+e,"err")}
 };
 
-$("dlBtn").onclick=()=>{
-  if(lastExport){
-    const a=document.createElement("a");
-    a.href=lastExport.url;a.download=lastExport.filename||"holos.wav";
-    document.body.appendChild(a);a.click();a.remove();
-    return;
-  }
-  if(!lastBlob)return;
-  const a=document.createElement("a");a.href=URL.createObjectURL(lastBlob);a.download="holos.wav";a.click();
-  setTimeout(()=>URL.revokeObjectURL(a.href),1000);
-};
+$("dlBtn").onclick=()=>saveWav("single");
+$("revealBtn").onclick=()=>revealSaved("single");
 </script>
 </body>
 </html>)HTML";

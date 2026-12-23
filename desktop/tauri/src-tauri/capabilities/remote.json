@@ -1,0 +1,14 @@
+{
+  "identifier": "remote-wav",
+  "description": "WAV save/reveal commands for the local sidecar UI",
+  "windows": ["main"],
+  "local": false,
+  "remote": {
+    "urls": ["http://127.0.0.1:*", "http://localhost:*"]
+  },
+  "permissions": [
+    "allow-choose-wav-save-path",
+    "allow-write-wav-file",
+    "allow-reveal-wav-file"
+  ]
+}
