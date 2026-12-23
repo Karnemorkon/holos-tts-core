@@ -1955,16 +1955,16 @@ const EXPORT_THRESHOLD=5000;
 // діалог вибору місця, запис файлу й кнопка «Показати в папці».
 let savedSinglePath=null,savedDlgPath=null,savingSingle=false,savingDlg=false;
 const errText=e=>e&&e.message?e.message:String(e);
-const isTauri=()=>!!(window.__TAURI_INTERNALS__&&typeof window.__TAURI_INTERNALS__.invoke==="function");
+const inTauri=()=>!!(window.__TAURI_INTERNALS__&&typeof window.__TAURI_INTERNALS__.invoke==="function");
 const tauriInvoke=(cmd,args,options)=>{
-  if(!isTauri())return Promise.reject(new Error("Tauri IPC недоступний"));
+  if(!inTauri())return Promise.reject(new Error("Tauri IPC недоступний"));
   return window.__TAURI_INTERNALS__.invoke(cmd,args,options);
 };
 function saveStatus(which,m,cls=""){if(which==="single")status(m,cls);else dstatus(m,cls)}
 function setReveal(which,path){
   const btn=which==="single"?$("revealBtn"):$("revealDlgBtn");
   if(which==="single")savedSinglePath=path||null;else savedDlgPath=path||null;
-  btn.style.display=isTauri()&&path?"":"none";
+  btn.style.display=inTauri()&&path?"":"none";
   btn.disabled=!path;
 }
 function wavSource(which){
@@ -2080,7 +2080,7 @@ async function saveWav(which){
   if(which==="single")savingSingle=true;else savingDlg=true;
   btn.disabled=true;
   try{
-    if(isTauri())await saveWavDesktop(source,source.filename,which);
+    if(inTauri())await saveWavDesktop(source,source.filename,which);
     else await saveWavBrowser(source,source.filename,which);
   }finally{
     if(which==="single")savingSingle=false;else savingDlg=false;
@@ -2090,7 +2090,7 @@ async function saveWav(which){
 }
 async function revealSaved(which){
   const path=which==="single"?savedSinglePath:savedDlgPath;
-  if(!path||!isTauri())return;
+  if(!path||!inTauri())return;
   try{
     await tauriInvoke("reveal_wav_file",{path});
     saveStatus(which,`Відкрито папку з файлом: ${path}`,"ok");

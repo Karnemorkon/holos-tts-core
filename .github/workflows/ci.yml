@@ -64,6 +64,9 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      - name: UI script Tauri compatibility
+        run: node tests/ui_script_tauri_check.js
+
       - name: CLI smoke
         run: ./build/holos-cli version
 
