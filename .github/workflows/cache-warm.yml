@@ -1,0 +1,188 @@
+name: Cache warm
+
+# Proactively populate release caches on the default branch (main).
+# GitHub Actions caches are scoped by ref: a tag workflow can restore caches
+# from main, but not caches created by another tag. Warming here keeps the
+# first Windows/Linux release build fast (notably vcpkg, which otherwise
+# compiles drogon/sentencepiece from source for ~35 min on every tag).
+#
+# The weekly schedule also refreshes cache access so the entries do not expire
+# after 7 days without use. Keys are kept in sync with portable.yml, ci.yml and
+# docker.yml.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/cache-warm.yml"
+      - ".github/workflows/portable.yml"
+      - ".github/workflows/ci.yml"
+      - ".github/workflows/docker.yml"
+      - "packaging/linux/download-models.sh"
+      - "packaging/windows/download-models.ps1"
+      - "scripts/download_models.py"
+  schedule:
+    # Monday 03:17 UTC, before the working week.
+    - cron: "17 3 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  ORT_VERSION: "1.31.0"
+
+concurrency:
+  group: cache-warm-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  linux:
+    name: warm linux caches
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore ONNX Runtime cache
+        id: ort-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/ort
+          key: ort-${{ env.ORT_VERSION }}-linux-x64
+
+      - name: Install ONNX Runtime
+        if: steps.ort-cache.outputs.cache-hit != 'true'
+        run: |
+          curl -fsSL -o /tmp/ort.tgz \
+            "https://github.com/microsoft/onnxruntime/releases/download/v${ORT_VERSION}/onnxruntime-linux-x64-${ORT_VERSION}.tgz"
+          mkdir -p "$HOME/ort"
+          tar -xzf /tmp/ort.tgz -C "$HOME/ort" --strip-components=1
+          rm /tmp/ort.tgz
+
+      - name: Save ONNX Runtime cache
+        if: steps.ort-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ~/ort
+          key: ort-${{ env.ORT_VERSION }}-linux-x64
+
+      - name: Restore models cache (portable bundle)
+        id: models-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .model-cache
+          key: holos-models-v3-bundle-${{ runner.os }}
+
+      - name: Restore models cache (Docker arm64 smoke)
+        id: docker-models-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: models
+          key: holos-models-v4-cc0-17
+
+      - name: Download models
+        if: steps.models-cache.outputs.cache-hit != 'true' || steps.docker-models-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.models-cache.outputs.cache-hit }}" != "true" ] || [ ! -s .model-cache/holos-onnx/encoder.onnx ]; then
+            HOLOS_MODELS_DIR="$PWD/.model-cache" packaging/linux/download-models.sh
+          fi
+          if [ "${{ steps.docker-models-cache.outputs.cache-hit }}" != "true" ] || [ ! -s models/holos-onnx/encoder.onnx ]; then
+            mkdir -p models
+            cp -a .model-cache/. models/
+          fi
+
+      - name: Save models cache (portable bundle)
+        if: steps.models-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .model-cache
+          key: holos-models-v3-bundle-${{ runner.os }}
+
+      - name: Save models cache (Docker arm64 smoke)
+        if: steps.docker-models-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: models
+          key: holos-models-v4-cc0-17
+
+  windows:
+    name: warm windows caches
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Restore ONNX Runtime cache
+        id: ort-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\ort
+          key: ort-${{ env.ORT_VERSION }}-win-x64-flat
+
+      - name: Install ONNX Runtime
+        if: steps.ort-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force C:\ort | Out-Null
+          Invoke-WebRequest -UseBasicParsing `
+            -Uri "https://github.com/microsoft/onnxruntime/releases/download/v$env:ORT_VERSION/onnxruntime-win-x64-$env:ORT_VERSION.zip" `
+            -OutFile "$env:RUNNER_TEMP\ort.zip"
+          Expand-Archive "$env:RUNNER_TEMP\ort.zip" -DestinationPath "$env:RUNNER_TEMP\ort" -Force
+          $inner = Get-ChildItem "$env:RUNNER_TEMP\ort" -Directory | Select-Object -First 1
+          Copy-Item "$($inner.FullName)\*" C:\ort -Recurse -Force
+
+      - name: Save ONNX Runtime cache
+        if: steps.ort-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\ort
+          key: ort-${{ env.ORT_VERSION }}-win-x64-flat
+
+      - name: Restore models cache
+        id: models-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .model-cache
+          key: holos-models-v3-bundle-${{ runner.os }}
+
+      - name: Download models
+        if: steps.models-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $env:HOLOS_MODELS_DIR = "$env:GITHUB_WORKSPACE\.model-cache"
+          packaging\windows\download-models.ps1
+
+      - name: Save models cache
+        if: steps.models-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .model-cache
+          key: holos-models-v3-bundle-${{ runner.os }}
+
+  windows-vcpkg:
+    name: warm windows vcpkg cache
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - name: Restore vcpkg cache
+        id: vcpkg-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: C:\vcpkg\installed
+          key: vcpkg-${{ runner.os }}-x64-windows-static-md
+
+      - name: Install vcpkg dependencies
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          & "$env:VCPKG_INSTALLATION_ROOT\vcpkg.exe" install `
+            drogon:x64-windows-static-md sentencepiece:x64-windows-static-md
+
+      - name: Save vcpkg cache
+        if: steps.vcpkg-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: C:\vcpkg\installed
+          key: vcpkg-${{ runner.os }}-x64-windows-static-md
