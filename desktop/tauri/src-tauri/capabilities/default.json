@@ -2,5 +2,13 @@
   "identifier": "default",
   "description": "Launcher window capabilities",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "allow-models-status",
+    "allow-download-models",
+    "allow-start-server",
+    "allow-choose-wav-save-path",
+    "allow-write-wav-file",
+    "allow-reveal-wav-file"
+  ]
 }

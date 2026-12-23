@@ -11,6 +11,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use tauri::{AppHandle, Manager};
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_shell::process::{CommandChild, CommandEvent};
 use tauri_plugin_shell::ShellExt;
 
@@ -35,6 +37,114 @@ async fn start_server(app: AppHandle) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || start_server_impl(&app))
         .await
         .map_err(|e| e.to_string())?
+}
+
+fn ensure_wav_extension(path: PathBuf) -> PathBuf {
+    let has_wav = path
+        .extension()
+        .map(|e| e.to_string_lossy().eq_ignore_ascii_case("wav"))
+        .unwrap_or(false);
+    if has_wav {
+        return path;
+    }
+    let mut name = path
+        .file_name()
+        .map(|n| n.to_os_string())
+        .unwrap_or_default();
+    name.push(".wav");
+    path.with_file_name(name)
+}
+
+/// Показує нативний діалог вибору місця збереження WAV.
+/// Повертає `None`, якщо користувач скасував діалог.
+#[tauri::command]
+async fn choose_wav_save_path(
+    app: AppHandle,
+    default_name: String,
+) -> Result<Option<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let name = Path::new(&default_name)
+            .file_name()
+            .and_then(|n| n.to_str())
+            .filter(|n| !n.is_empty())
+            .unwrap_or("holos.wav")
+            .to_string();
+        let name = ensure_wav_extension(PathBuf::from(name))
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("holos.wav")
+            .to_string();
+        let picked = app
+            .dialog()
+            .file()
+            .set_title("Зберегти WAV")
+            .add_filter("WAV аудіо", &["wav"])
+            .set_file_name(&name)
+            .blocking_save_file();
+        match picked {
+            Some(file_path) => {
+                let path = ensure_wav_extension(file_path.into_path().map_err(|e| e.to_string())?);
+                Ok(Some(path.to_string_lossy().into_owned()))
+            }
+            None => Ok(None),
+        }
+    })
+    .await
+    .map_err(|e| format!("помилка діалогу збереження: {e}"))?
+}
+
+fn decode_wav_path_header(header: &str) -> Result<PathBuf, String> {
+    let decoded = percent_encoding::percent_decode_str(header)
+        .decode_utf8()
+        .map_err(|_| "некоректний шлях до файлу".to_string())?;
+    let raw = decoded.as_ref();
+    if raw.is_empty() {
+        return Err("порожній шлях до файлу".into());
+    }
+    let path = PathBuf::from(raw);
+    if path.file_name().is_none() {
+        return Err("некоректний шлях до файлу".into());
+    }
+    Ok(path)
+}
+
+/// Записує сирі байти WAV у шлях, переданий у заголовку `path`
+/// (percent-encoded UTF-8). Повертає фактичний шлях запису.
+#[tauri::command]
+fn write_wav_file(request: tauri::ipc::Request<'_>) -> Result<String, String> {
+    let bytes = match request.body() {
+        tauri::ipc::InvokeBody::Raw(data) => data.as_slice(),
+        _ => return Err("очікувалися бінарні дані WAV".into()),
+    };
+    if bytes.len() < 12 || &bytes[0..4] != b"RIFF" || &bytes[8..12] != b"WAVE" {
+        return Err("файл не схожий на WAV".into());
+    }
+    let header = request
+        .headers()
+        .get("path")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| "не вказано шлях для збереження".to_string())?;
+    let path = decode_wav_path_header(header)?;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() && !parent.is_dir() {
+            return Err(format!("папка не існує: {}", parent.display()));
+        }
+    }
+    fs::write(&path, bytes)
+        .map_err(|e| format!("не вдалося записати {}: {e}", path.display()))?;
+    Ok(path.to_string_lossy().into_owned())
+}
+
+/// Відкриває системний файловий менеджер із виділеним файлом.
+#[tauri::command]
+fn reveal_wav_file(app: AppHandle, path: String) -> Result<(), String> {
+    let path = PathBuf::from(path);
+    if !path.is_file() {
+        return Err(format!("файл не знайдено: {}", path.display()));
+    }
+    app.opener()
+        .reveal_item_in_dir(&path)
+        .map_err(|e| format!("не вдалося відкрити папку: {e}"))
 }
 
 fn sidecar_log_path() -> PathBuf {
@@ -213,8 +323,17 @@ fn start_server_impl(app: &AppHandle) -> Result<String, String> {
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .manage(ServerChild(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![models_status, download_models, start_server])
+        .invoke_handler(tauri::generate_handler![
+            models_status,
+            download_models,
+            start_server,
+            choose_wav_save_path,
+            write_wav_file,
+            reveal_wav_file
+        ])
         .build(tauri::generate_context!())
         .expect("error while running tauri application")
         .run(|app, event| {

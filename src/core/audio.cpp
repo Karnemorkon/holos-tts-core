@@ -32,18 +32,22 @@ std::vector<char> wav_header(int sample_rate, uint32_t data_bytes, uint32_t riff
 
 } // namespace
 
-std::vector<int16_t> float_to_pcm16(const std::vector<float>& chunk) {
-    float peak = 0.f;
-    for (float v : chunk) peak = std::max(peak, std::fabs(v));
-    float scale = peak > 0.f ? 1.f / peak : 1.f;
+std::vector<int16_t> float_to_pcm16_scaled(const std::vector<float>& chunk, float gain) {
     std::vector<int16_t> out;
     out.reserve(chunk.size());
     for (float v : chunk) {
-        float x = v * scale;
+        float x = v * gain;
         x = std::max(-1.f, std::min(1.f, x));
         out.push_back(static_cast<int16_t>(std::lround(x * 32767.f)));
     }
     return out;
+}
+
+std::vector<int16_t> float_to_pcm16(const std::vector<float>& chunk) {
+    float peak = 0.f;
+    for (float v : chunk) peak = std::max(peak, std::fabs(v));
+    float scale = peak > 0.f ? 1.f / peak : 1.f;
+    return float_to_pcm16_scaled(chunk, scale);
 }
 
 std::vector<char> wav_bytes(const std::vector<int16_t>& pcm, int sample_rate) {

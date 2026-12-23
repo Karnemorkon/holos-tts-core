@@ -35,6 +35,11 @@ if(TARGET holos_core)
     target_link_libraries(test_audio_io PRIVATE holos_core)
     add_test(NAME audio_io COMMAND test_audio_io)
 
+    # PCM16-конвертація стрімінгу (без моделей, Issue #18).
+    add_executable(test_audio_pcm test_audio_pcm.cpp)
+    target_link_libraries(test_audio_pcm PRIVATE holos_core)
+    add_test(NAME audio_pcm COMMAND test_audio_pcm)
+
     # Декод/ресемпл універсальний; + native npy roundtrip (без моделей).
     add_executable(test_custom_voices test_custom_voices.cpp)
     target_link_libraries(test_custom_voices PRIVATE holos_core)
