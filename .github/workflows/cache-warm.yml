@@ -72,14 +72,14 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .model-cache
-          key: holos-models-v3-bundle-${{ runner.os }}
+          key: holos-models-v4-bundle-${{ runner.os }}
 
       - name: Restore models cache (Docker arm64 smoke)
         id: docker-models-cache
         uses: actions/cache/restore@v4
         with:
           path: models
-          key: holos-models-v4-cc0-17
+          key: holos-models-v5-cc0-17
 
       - name: Download models
         if: steps.models-cache.outputs.cache-hit != 'true' || steps.docker-models-cache.outputs.cache-hit != 'true'
@@ -98,14 +98,14 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .model-cache
-          key: holos-models-v3-bundle-${{ runner.os }}
+          key: holos-models-v4-bundle-${{ runner.os }}
 
       - name: Save models cache (Docker arm64 smoke)
         if: steps.docker-models-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: models
-          key: holos-models-v4-cc0-17
+          key: holos-models-v5-cc0-17
 
   windows:
     name: warm windows caches
@@ -145,7 +145,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: .model-cache
-          key: holos-models-v3-bundle-${{ runner.os }}
+          key: holos-models-v4-bundle-${{ runner.os }}
 
       - name: Download models
         if: steps.models-cache.outputs.cache-hit != 'true'
@@ -159,7 +159,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: .model-cache
-          key: holos-models-v3-bundle-${{ runner.os }}
+          key: holos-models-v4-bundle-${{ runner.os }}
 
   windows-vcpkg:
     name: warm windows vcpkg cache

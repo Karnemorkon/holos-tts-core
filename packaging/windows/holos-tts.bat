@@ -3,7 +3,15 @@ setlocal
 set "DIR=%~dp0"
 
 if not defined HOLOS_MODELS_DIR set "HOLOS_MODELS_DIR=%DIR%models"
-if not defined HOLOS_VERBALIZER_DIR set "HOLOS_VERBALIZER_DIR=%HOLOS_MODELS_DIR%\verbalizer\gemma-int8"
+if not defined HOLOS_VERBALIZER_DIR (
+    if exist "%HOLOS_MODELS_DIR%\verbalizer\lilnormalizer-uk\config.json" (
+        set "HOLOS_VERBALIZER_DIR=%HOLOS_MODELS_DIR%\verbalizer\lilnormalizer-uk"
+    ) else if exist "%HOLOS_MODELS_DIR%\verbalizer\gemma-int8\model.onnx" (
+        set "HOLOS_VERBALIZER_DIR=%HOLOS_MODELS_DIR%\verbalizer\gemma-int8"
+    ) else (
+        set "HOLOS_VERBALIZER_DIR=%HOLOS_MODELS_DIR%\verbalizer\lilnormalizer-uk"
+    )
+)
 if not defined HOLOS_SPEAKERS_DIR set "HOLOS_SPEAKERS_DIR=%DIR%speakers"
 if not defined HOLOS_HOST set "HOLOS_HOST=127.0.0.1"
 if not defined HOLOS_PORT set "HOLOS_PORT=8004"

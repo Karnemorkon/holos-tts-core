@@ -13,7 +13,8 @@ fp32/legacy/CT2-бекапи вантажаться лише за потреби
 | Каталог голосів (17 CC0) | датасет `holos-voices-uk-cc0/onnx/voices.npz` | пресети голосів |
 | TTS ONNX int8 + vocab (legacy) | `tts/` | генерація аудіо одним графом; `voices.json` генерується з датасету |
 | Voice encoder ONNX int8 (80 МБ) | `tts/voice_encoder.onnx` | клонування голосу (24 кГц → 256-dim) |
-| Neural verbalizer Gemma-3-270M int8 (дефолт) | `verbalizer/gemma-int8/` | цифри→слова (якість) |
+| Neural verbalizer `lilnormalizer-uk` v10 (дефолт) | `verbalizer/lilnormalizer-uk/` | цифри→слова/дати/роки (3 FP32 ONNX-графи, KV-cache, guardrails) |
+| Neural verbalizer Gemma-3-270M int8 (legacy) | `verbalizer/gemma-int8/` | відкат, `--with-gemma` |
 | Neural verbalizer M2M100 int8 (legacy) | `verbalizer/onnx-int8/` | відкат, `--with-m2m100` |
 | Neural verbalizer CT2 int8 (legacy) | `verbalizer/ct2-int8/` | той самий, CTranslate2 |
 | Accentor (ONNX, single-file) | `accentor/` | нейро-фолбек наголосу |
@@ -23,6 +24,7 @@ fp32/legacy/CT2-бекапи вантажаться лише за потреби
 pip install huggingface_hub
 python3 scripts/download_models.py --out models --format bundle   # дефолт у compose
 python3 scripts/download_models.py --out models --format legacy  # старий однографовий
+# legacy Gemma (+226 МБ, для відкату): --with-gemma
 # legacy M2M100 (+~0.7 ГБ, для відкату): --with-m2m100
 # примусово перезавантажити: --force
 # перевірити SHA256SUMS і voices.npz/voices.json без завантаження: --verify-only
@@ -108,6 +110,9 @@ holos-onnx/
 Ваги HolosTTS належать [patriotyk](https://github.com/patriotyk) і розповсюджуються за
 MIT. Вбудовані голоси — **CC0-1.0**, датасет
 [Morkon/holos-voices-uk-cc0](https://huggingface.co/datasets/Morkon/holos-voices-uk-cc0).
-Вербалізатор Gemma 3 270M — © Google, [Gemma Terms of Use](https://ai.google.dev/gemma/terms);
-похідна — [skypro1111/gemma-3-270m-uk-verbalizer](https://huggingface.co/skypro1111/gemma-3-270m-uk-verbalizer).
+Вербалізатор `lilnormalizer-uk` v10 — [skypro1111/lilnormalizer-uk](https://huggingface.co/skypro1111/lilnormalizer-uk),
+ваги під Apache-2.0 (текст ліцензії — `verbalizer/lilnormalizer-uk/LICENSE`), C++-інтеграція
+та guardrails у holos-tts-core — MIT. Legacy Gemma 3 270M — © Google,
+[Gemma Terms of Use](https://ai.google.dev/gemma/terms); похідна —
+[skypro1111/gemma-3-270m-uk-verbalizer](https://huggingface.co/skypro1111/gemma-3-270m-uk-verbalizer).
 Legacy M2M100 — [Helsinki-NLP](https://huggingface.co/Helsinki-NLP) / [skypro1111](https://huggingface.co/skypro1111).

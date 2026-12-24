@@ -19,6 +19,11 @@
 - **M10** ✅ портативні збірки без Docker: Linux x64 AppImage (Tauri GUI) +
   tar.gz, Windows x64 NSIS/zip; усі довантажують моделі при першому запуску;
   смоук у CI перед релізом
+- **M11** ✅ `lilnormalizer-uk` v10 (3 FP32 ONNX-графи + guardrails) замінив Gemma
+  за замовчуванням: C++ порт (`encoder`/`spans`/`decoder_step`, char-vocab,
+  CRF Viterbi, KV-кеш), golden 61/61; модель у дзеркалі
+  (`verbalizer/lilnormalizer-uk/`), оновлені Docker/portable/AppImage/desktop і
+  скрипти завантаження; legacy Gemma — для відкату (`--with-gemma`)
 - **0.7.1** ✅ AppImage з системним WebKitGTK замість вбудованого; стійкий лаунчер
   (sidecar-лог, retry UI), асинхронне завантаження моделей; Docker Hub лише з тегів `v*`;
   Windows setup перезібрано 2026-10-22 — ONNX Runtime DLL поруч з exe, CI-перевірка
@@ -29,7 +34,8 @@
 - **Windows ARM64** портативна збірка — після появи попиту.
 - **GPU**: CUDA/TensorRT/Vulkan-провайдери ORT — відкладено (CPU-цілі пріоритетні;
   на GPU очікується RTF < 0.05).
-- Уніфікувати типовий `HOLOS_VERBALIZER_DIR` Docker-образу з `gemma-int8` (зараз у
-  Dockerfile — legacy `onnx-int8`, compose перевизначає).
+- Детермінований C++-фолбек `normalize-uk-cpp` (C++23, окрема static-бібліотека) —
+  оцінено як середній за складністю; поточний rule-вербалізатор лишається фолбеком.
 - Граматика rule-вербалізатора, порядок `/api/voices`, CT2-вербалізація,
-  fine-tune Gemma на проблемних кейсах (відмінки числівників, складні групи цифр, валюти).
+  fine-tune `lilnormalizer-uk` на проблемних кейсах (відмінки числівників, складні
+  групи цифр, валюти).

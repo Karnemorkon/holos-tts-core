@@ -110,7 +110,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: models
-          key: holos-models-v4-cc0-17
+          key: holos-models-v5-cc0-17
 
       - name: Download models (refresh voices always)
         run: |
@@ -122,7 +122,7 @@ jobs:
         run: |
           mkdir -p speakers
           docker run -d --name holos-smoke -p 8004:8004 \
-            -e HOLOS_VERBALIZER_DIR=/app/models/verbalizer/gemma-int8 \
+            -e HOLOS_VERBALIZER_DIR=/app/models/verbalizer/lilnormalizer-uk \
             -v "$PWD/models:/app/models:ro" \
             -v "$PWD/speakers:/app/speakers" \
             "${{ steps.image.outputs.ref }}"

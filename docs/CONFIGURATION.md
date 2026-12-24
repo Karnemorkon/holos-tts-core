@@ -26,8 +26,10 @@
 Примітки:
 
 - У **Docker-образі** `HOLOS_VERBALIZER_DIR` типово вказує на
-  `verbalizer/gemma-int8` (Gemma neural verbalizer). Якщо цих файлів немає, сервер
-  пише warning і переходить у `rule`-режим.
+  `verbalizer/lilnormalizer-uk` (`lilnormalizer-uk` v10, 3 FP32 ONNX-графи). Якщо цих
+  файлів немає, сервер пише warning і переходить у `rule`-режим. Legacy Gemma
+  (`verbalizer/gemma-int8`, довантажується `--with-gemma`) можна увімкнути, явно
+  задавши `HOLOS_VERBALIZER_DIR=/app/models/verbalizer/gemma-int8`.
 - У **нативному бінарнику** без `HOLOS_VERBALIZER_DIR` типово вмикається rule-only.
 - `HOLOS_THREADS=0` враховує cgroup-квоту контейнера; для 16-ядерного хоста це ~12–13
   потоків (80%). Для малих VPS задайте значення явно.
@@ -137,7 +139,7 @@ services:
       - "8004:8004"
     environment:
       - HOLOS_MODELS_DIR=/app/models
-      - HOLOS_VERBALIZER_DIR=/app/models/verbalizer/gemma-int8
+      - HOLOS_VERBALIZER_DIR=/app/models/verbalizer/lilnormalizer-uk
       - HOLOS_PORT=8004
       - HOLOS_THREADS=${HOLOS_THREADS:-0}
       - HOLOS_SPEAKERS_DIR=/app/speakers

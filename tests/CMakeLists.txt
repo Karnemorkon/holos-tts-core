@@ -75,5 +75,13 @@ if(TARGET holos_core)
       "${CMAKE_CURRENT_SOURCE_DIR}/gemma_verbalizer_golden.tsv"
       "${HOLOS_TEST_VERBALIZER_GEMMA_DIR}")
     set_tests_properties(verbalizer_gemma_golden PROPERTIES SKIP_RETURN_CODE 77)
+
+    # lilnormalizer-uk: golden + перевірка вибору backend фабрикою (skip 77).
+    add_executable(test_verbalizer_lil test_verbalizer_lil.cpp)
+    target_link_libraries(test_verbalizer_lil PRIVATE holos_core)
+    add_test(NAME verbalizer_lil_golden COMMAND test_verbalizer_lil
+      "${CMAKE_CURRENT_SOURCE_DIR}/lil_verbalizer_golden.tsv"
+      "${HOLOS_TEST_VERBALIZER_LIL_DIR}")
+    set_tests_properties(verbalizer_lil_golden PROPERTIES SKIP_RETURN_CODE 77)
   endif()
 endif()

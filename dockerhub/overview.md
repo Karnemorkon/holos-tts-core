@@ -20,7 +20,7 @@ OpenAI-compatible endpoint, WebSocket streaming and a built-in Web UI with **voi
   (see [Morkon/holos-voices-uk-cc0](https://huggingface.co/datasets/Morkon/holos-voices-uk-cc0))
 - **Voice cloning** from a WAV sample (ONNX voice encoder)
 - **INT8 ONNX generator** on CPU — no GPU required, x86-64 and ARM64
-- **Automatic verbalization**: Gemma-3-270M int8 (`neural`, default), C++ rules (`rule`), or `off`
+- **Automatic verbalization**: `lilnormalizer-uk` v10 (3 FP32 ONNX graphs, default), legacy Gemma-3-270M int8, C++ rules (`rule`), or `off`
 - **Stress accentuation**: marisa-trie dictionary (2.9M word forms) + accentor-lite ONNX for OOV —
   **98.4% stress accuracy** vs the author's pipeline
 - **Streaming**: OpenAI-style chunked response and WebSocket (`/api/ws/synthesize`)
@@ -29,7 +29,8 @@ OpenAI-compatible endpoint, WebSocket streaming and a built-in Web UI with **voi
 - **English transliteration**: English words and acronyms are pronounced in Ukrainian
 - **API parity** with [HolosTTS-hybrid](https://github.com/Karnemorkon/HolosTTS-hybrid)
 - Multi-arch image: `linux/amd64`, `linux/arm64`; ~290 MB
-- ~1.1 GB RAM with neural verbalizer (~470 MB in `rule` mode)
+- ~0.6 GB RAM with `lilnormalizer-uk` neural verbalizer (~470 MB in `rule` mode;
+  ~1.1 GB with legacy Gemma)
 
 ## Voices
 
@@ -69,7 +70,7 @@ services:
       - "8004:8004"
     environment:
       - HOLOS_MODELS_DIR=/app/models
-      - HOLOS_VERBALIZER_DIR=/app/models/verbalizer/gemma-int8
+      - HOLOS_VERBALIZER_DIR=/app/models/verbalizer/lilnormalizer-uk
       - HOLOS_PORT=8004
       - HOLOS_THREADS=0
       - HOLOS_SPEAKERS_DIR=/app/speakers
@@ -163,7 +164,7 @@ WebSocket: `/api/ws/synthesize` (PCM16 chunks). No authentication.
 | `HOLOS_PORT` | `8004` | HTTP port |
 | `HOLOS_HOST` | `0.0.0.0` | Bind address (portable builds use `127.0.0.1`) |
 | `HOLOS_MODELS_DIR` | `/app/models` | Models directory (read-only) |
-| `HOLOS_VERBALIZER_DIR` | `""` / image: `gemma-int8` | Neural verbalizer dir; empty = `rule` only |
+| `HOLOS_VERBALIZER_DIR` | `""` / image: `lilnormalizer-uk` | Neural verbalizer dir; empty = `rule` only |
 | `HOLOS_SPEAKERS_DIR` | `/app/speakers` | Cloned voices (`speakers/*.npy`) |
 | `HOLOS_THREADS` | `0` | ONNX threads, `0` = 80% of available cores (cgroup quota aware) |
 | `HOLOS_METRICS` | `0` | Per-request timings in logs/responses |
@@ -171,8 +172,9 @@ WebSocket: `/api/ws/synthesize` (PCM16 chunks). No authentication.
 | `HOLOS_MAX_NONSTREAM_CHARS` | `50000` | Max text length in code points for in-memory WAV/base64 paths (`/api/synthesize`, dialogue, non-stream OpenAI); `0` = unlimited |
 | `HOLOS_EXPORT_DIR` | `/tmp/holos-exports` | Temporary WAV files for Web UI `export: true` (large texts; TTL 6 h) |
 
-> `HOLOS_VERBALIZER_DIR` defaults to `gemma-int8` in the image; if those files are
-> absent the server falls back to `rule`.
+> `HOLOS_VERBALIZER_DIR` defaults to `lilnormalizer-uk` in the image; if those files
+> are absent the server falls back to `rule`. Legacy `gemma-int8` stays in the model
+> repo for rollback (`download_models.py --with-gemma`).
 
 ## Image tags
 
@@ -201,4 +203,6 @@ WebSocket: `/api/ws/synthesize` (PCM16 chunks). No authentication.
 Project code: see [LICENSE](https://github.com/Karnemorkon/holos-tts-core/blob/main/LICENSE).
 Built-in voices are CC0-1.0
 ([Morkon/holos-voices-uk-cc0](https://huggingface.co/datasets/Morkon/holos-voices-uk-cc0)).
-Model weights remain under their original MIT license by the model author.
+Model weights remain under their original licenses: TTS bundle weights are MIT;
+`verbalizer/lilnormalizer-uk` weights are Apache-2.0; legacy `gemma-int8` is under
+Gemma Terms of Use. See the model repo README for details.

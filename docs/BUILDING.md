@@ -26,11 +26,13 @@ cmake --build build --parallel
 Пропускаються, якщо шлях не задано.
 
 ```bash
-# neural verbalizer (neural 30/30, gemma 46/46 vs Python ONNX)
+# neural verbalizer: lilnormalizer-uk (3 ONNX-графи + guardrails) — golden 61/61
+# (legacy M2M100/Gemma тести — окремо, якщо моделі завантажені для відкату)
 cmake -S . -B build \
+    -DHOLOS_TEST_VERBALIZER_LIL_DIR=/path/to/verbalizer/lilnormalizer-uk \
     -DHOLOS_TEST_VERBALIZER_DIR=/path/to/verbalizer/onnx-int8 \
     -DHOLOS_TEST_VERBALIZER_GEMMA_DIR=/path/to/verbalizer/gemma-int8
-ctest --test-dir build -R "verbalizer_neural|gemma_prep|verbalizer_gemma"
+ctest --test-dir build -R "verbalizer_lil|verbalizer_neural|gemma_prep|verbalizer_gemma"
 
 # voice encoder (клонування; cos ≥0.995 vs Python ORT)
 cmake -S . -B build -DHOLOS_TEST_VOICE_ENCODER=/path/to/voice_encoder.onnx
@@ -48,7 +50,7 @@ CI збирає конфіг `ORT=ON, SERVER=OFF`, проганяє тести �
 
 ```bash
 export HOLOS_MODELS_DIR=$PWD/models
-export HOLOS_VERBALIZER_DIR=$PWD/models/verbalizer/gemma-int8   # або "" для rule-only
+export HOLOS_VERBALIZER_DIR=$PWD/models/verbalizer/lilnormalizer-uk   # або "" для rule-only
 ./build/server/holos-server   # :8004
 ```
 

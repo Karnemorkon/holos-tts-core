@@ -3,7 +3,7 @@
 ## Пайплайн
 
 ```text
-текст → препроцес → вербалізація (Gemma-3-270M ONNX int8 або rule)
+текст → препроцес → вербалізація (lilnormalizer-uk: 3 FP32 ONNX-графи + guardrails; Gemma legacy; rule)
       → стрес (словник marisa-trie → accentor-фолбек для OOV і омонімів)
       → фонемізація (ipa_uk) → токенізація → генерація (ONNX/ORT) → PCM/WAV
 
@@ -72,16 +72,29 @@ Unicode-регістр нормалізується utf8proc (паритет з 
 
 ## Вербалізація
 
-Два режими (`auto_verbalize`):
+Три режими (`auto_verbalize`):
 
 | Режим | Реалізація | Латентність | Якість |
 |---|---|---|---|
-| `neural` (типово) | Gemma-3-270M (український verbalizer), ONNX int8, KV-cache | ~1–3 с на речення (CPU) | дослівний паритет з hybrid (4/4 MATCH) |
+| `neural` (типово) | `lilnormalizer-uk` v10: 12.7M параметрів, 3 FP32 ONNX-графи (`encoder`/`spans`/`decoder_step`, KV-cache) + детерміновані guardrails | ~0.1 с на речення (CPU, 4 потоки) | golden 61/61; коректні роки/дати/відмінки, захист латиниці/email/URL, збереження U+0301 |
+| `neural` (legacy Gemma) | Gemma-3-270M-uk ONNX int8, KV-cache (`verbalizer/gemma-int8`) | ~1–3 с на речення (CPU) | сумісний відкат; відомі помилки з датами/роками/латиницею |
 | `rule` | C++ регулярки (цифри/дати/час) | мілісекунди | базовий (граматика відмінювання гірша) |
 | `off` / `false` | текст як є | 0 | — |
 
-Neural-вербалізація вмикається лише для текстів із цифрами (гейт `has_digits`);
-без цифр `neural` еквівалентний `rule`. Це зменшує затримку на звичайному тексті.
+`make_neural_verbalizer` вибирає backend за вмістом `HOLOS_VERBALIZER_DIR`:
+`config.json` + `encoder.onnx`/`spans.onnx`/`decoder_step.onnx` → `lilnormalizer-uk`;
+`model.onnx` + `tokenizer.model` → Gemma (legacy); `encoder/decoder` ONNX +
+SentencePiece → M2M100 (legacy); порожній/відсутній каталог → `rule`.
+
+Для `lilnormalizer-uk` C++-порт відтворює інференс Python-референсу: char-vocab
+із byte-fallback, CRF Viterbi (BIOES), вікна до 320 code points з overlap 64,
+батчований greedy-decode із KV-кешем. Поверх моделі працює детермінована обгортка:
+захист латинських слів без цифр, email/URL і наголосів U+0301; prenormalize карток
+`XXXX XXXX XXXX XXXX`, дат `DD.MM.YYYY`/`D місяця`, `MM.YYYY` і років із
+`року/році/рік`; postfix `одна тисяча` → `тисяча`. Порожній/невдалий `norm`
+ніколи не замінює оригінал, тож цифри не губляться. Neural-вербалізація
+вмикається лише для текстів із цифрами (гейт `has_digits`); без цифр текст не
+змінюється. Це зменшує затримку на звичайному тексті.
 
 ## Клонування голосу
 
@@ -97,9 +110,11 @@ Voice encoder (StyleEncoder з HolosTTS, експорт в ONNX int8) перет
 ## Паритет з hybrid
 
 Схема запитів/відповідей і тривалість аудіо збігаються з
-[HolosTTS-hybrid](https://github.com/Karnemorkon/HolosTTS-hybrid) у межах Δ ≤0.02 с;
-neural-вербалізація дослівно збігається на тестових фразах. Вимірювання й відомі
-відмінності — [BENCHMARKS.md](BENCHMARKS.md#паритет-з-hybrid).
+[HolosTTS-hybrid](https://github.com/Karnemorkon/HolosTTS-hybrid) у межах Δ ≤0.02 с.
+Текст вербалізації збігається на еталонних фразах, але `lilnormalizer-uk` свідомо
+виправляє частину помилок Gemma (роки/дати, латиниця, капіталізація); еталон —
+`tests/lil_verbalizer_golden.tsv`. Вимірювання й відомі відмінності —
+[BENCHMARKS.md](BENCHMARKS.md#паритет-з-hybrid).
 
 ## Структура репозиторію
 

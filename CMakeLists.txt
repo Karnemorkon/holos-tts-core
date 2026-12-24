@@ -16,7 +16,7 @@ endif()
 option(HOLOS_FETCH_DEPS "Download & build C++ deps via FetchContent" ON)
 option(HOLOS_WITH_ORT "Enable ONNX Runtime generator backend" ON)
 option(HOLOS_WITH_CT2 "Enable CTranslate2 (verbalizer/stress neural models)" OFF)
-option(HOLOS_WITH_VERBALIZER "Neural verbalizer (M2M100 ONNX int8 + SentencePiece)" ON)
+option(HOLOS_WITH_VERBALIZER "Neural verbalizers (lilnormalizer-uk / legacy Gemma / M2M100 + SentencePiece)" ON)
 option(HOLOS_WITH_SERVER "Build the Drogon HTTP/WS server" OFF)
 option(HOLOS_BUILD_TESTS "Build unit/golden tests" ON)
 option(HOLOS_BUILD_TOOLS "Build dev utilities (stress-dump)" OFF)
@@ -30,6 +30,9 @@ set(HOLOS_TEST_VERBALIZER_DIR "" CACHE PATH "onnx-int8 verbalizer models dir for
 
 # Каталог моделей для golden-тесту Gemma-вербалізатора (порожній -> тест skip).
 set(HOLOS_TEST_VERBALIZER_GEMMA_DIR "" CACHE PATH "gemma int8 verbalizer models dir for golden test")
+
+# Каталог моделей для golden-тесту lilnormalizer-uk (порожній -> тест skip).
+set(HOLOS_TEST_VERBALIZER_LIL_DIR "" CACHE PATH "lilnormalizer-uk verbalizer models dir for golden test")
 
 # voice_encoder.onnx для golden-тесту клонування (порожній -> тест skip).
 set(HOLOS_TEST_VOICE_ENCODER "" CACHE PATH "voice_encoder.onnx path for golden test")
@@ -70,13 +73,15 @@ endif()
 # Кастомні (клоновані) голоси — speakers/*.npy, сумісно з hybrid.
 target_sources(holos_core PRIVATE src/core/verbalizer.cpp src/core/custom_voices.cpp)
 
-# Neural verbalizer (M2M100 ONNX int8 + SentencePiece) — паритет якості з Python CT2.
+# Neural verbalizers: lilnormalizer-uk (default), legacy Gemma (ONNX int8) and
+# M2M100 (ONNX int8 + SentencePiece).
 if(HOLOS_WITH_VERBALIZER)
   if(NOT HOLOS_WITH_ORT)
     message(FATAL_ERROR "HOLOS_WITH_VERBALIZER requires HOLOS_WITH_ORT=ON")
   endif()
   target_sources(holos_core PRIVATE src/core/verbalizer_neural.cpp
-                                src/core/verbalizer_gemma.cpp)
+                                src/core/verbalizer_gemma.cpp
+                                src/core/verbalizer_lil.cpp)
   target_compile_definitions(holos_core PUBLIC HOLOS_WITH_VERBALIZER=1)
   if(DEFINED VCPKG_TARGET_TRIPLET)
     find_path(SENTENCEPIECE_INCLUDE_DIR sentencepiece_processor.h
