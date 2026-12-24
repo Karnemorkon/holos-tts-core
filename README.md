@@ -12,7 +12,7 @@
 > (REST + OpenAI-compatible + WebSocket + Web UI, port 8004) in **C++20 + ONNX Runtime** —
 > no Python at runtime. 17 CC0 voices, voice cloning, neural verbalization, stress (98.4%
 > vs the author's pipeline), multi-speaker dialogue and English transliteration;
-> multi-arch `linux/amd64` + `linux/arm64`. Current release: **0.8.12**.
+> multi-arch `linux/amd64` + `linux/arm64`. Current release: **0.9.0**.
 
 Нативне C++ ядро українського синтезу мовлення: один бінарник + ONNX Runtime, без Python
 у рантаймі. Перший запуск довантажує моделі (~0.8 ГБ, багатоетапний бандл
@@ -48,8 +48,10 @@
   (накладання голосів); у Web UI — вкладка «Діалог (мульти-спікер)» з редактором
   сегментів, drag&drop та імпортом/експортом JSON. Діалог підтримує і WebSocket
   (`{"dialogue": true, "segments": [...]}` + прогрес `phase:"segment"`).
-- **Транслітерація англійської**: англійські слова й абревіатури вимовляються
-  по-українськи (наприклад, `AI` → «Ей-Ай») — 188 пар правил із регресійними тестами.
+- **Транслітерація англійської**: словник `get_uk` + rule-based fallback для невідомих
+  слів і контракцій (`state-of-the-art` → «стейт-ов-зе-арт», `e-mail` → «е-мейл»);
+  невідомі all-caps абревіатури ≤6 літер спеллюються, токени з цифрами (`4G`, `COVID-19`)
+  лишаються без змін; регресійні тести.
 - **API-паритет з HolosTTS-hybrid**: та сама схема запитів/відповідей, тривалість аудіо Δ ≤0.02 с.
 - **Docker**: multi-arch образ ~290 МБ (amd64 + arm64), named volumes, healthcheck, ліміти CPU/RAM.
 - **Портативні збірки без Docker**: Linux x64 (AppImage з GUI, tar.gz) і Windows x64
@@ -67,7 +69,7 @@ curl http://localhost:8004/healthz
 ```
 
 Ознака готовності:
-`{"status":"ok","engine":"holos-tts-core-native","version":"0.8.12","verbalizer":"neural+rule","stress":"dictionary-accentor","cloning":true,...}`.
+`{"status":"ok","engine":"holos-tts-core-native","version":"0.9.0","verbalizer":"neural+rule","stress":"dictionary-accentor","cloning":true,...}`.
 
 Потрібен Docker + Compose і ≥1 ГБ RAM (`lilnormalizer-uk`-дефолт тримає ~0.6 ГБ RSS;
 legacy Gemma — ~1.1 ГБ; rule-only — ~468 МБ).
@@ -87,10 +89,10 @@ curl -s -X POST http://localhost:8004/v1/audio/speech \
 
 Образ: [`morkon06/holostts-core`](https://hub.docker.com/r/morkon06/holostts-core) —
 multi-arch **linux/amd64 + linux/arm64**. Публікується лише з тегів `v*`:
-`0.8.12` (пін релізу) і `latest`. Тегів `sha-*` більше немає.
+`0.9.0` (пін релізу) і `latest`. Тегів `sha-*` більше немає.
 
 Образ **не містить моделей**. Найпростіше — compose з репозиторію: замініть у
-`docker-compose.yml` блок `build:` на `image: morkon06/holostts-core:0.8.12`, сервіс
+`docker-compose.yml` блок `build:` на `image: morkon06/holostts-core:0.9.0`, сервіс
 `downloader` довантажить моделі. Повний приклад, ліміти й альтернативи —
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md#docker-hub).
 
@@ -157,7 +159,7 @@ python3 scripts/download_models.py --out models
 | [Конфігурація](docs/CONFIGURATION.md) | змінні, теги образів, compose, ліміти |
 | [Моделі](docs/MODELS.md) | склад, завантаження, legacy-вербалізатор |
 | [Міграція 0.8.9](docs/MIGRATION.md) | 29 CC0 → 17 CC0-голосів, приклади, відкат |
-| [Реліз 0.8.12](docs/RELEASE-0.8.12.md) | стислий список змін |
+| [Реліз 0.9.0](docs/RELEASE-0.9.0.md) | новий вербалізатор і транслітерація |
 | [Архітектура](docs/ARCHITECTURE.md) | пайплайн, стрес, вербалізація, структура |
 | [Бенчмарки](docs/BENCHMARKS.md) | латентність, RSS, паритет з hybrid, методика |
 | [Збірка з джерела](docs/BUILDING.md) | cmake, golden-тести, нативний запуск |
