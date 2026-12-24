@@ -21,10 +21,11 @@ FILES=(
     "stress/stress.trie stress.trie"
     "accentor/accentor-lite.onnx accentor-lite.onnx"
     "tts/voice_encoder.onnx voice_encoder.onnx"
-    "verbalizer/gemma-int8/model.onnx verbalizer/gemma-int8/model.onnx"
-    "verbalizer/gemma-int8/tokenizer.model verbalizer/gemma-int8/tokenizer.model"
-    "verbalizer/gemma-int8/config.json verbalizer/gemma-int8/config.json"
-    "verbalizer/gemma-int8/GEMMA-NOTICE.txt verbalizer/gemma-int8/GEMMA-NOTICE.txt"
+    "verbalizer/lilnormalizer-uk/config.json verbalizer/lilnormalizer-uk/config.json"
+    "verbalizer/lilnormalizer-uk/encoder.onnx verbalizer/lilnormalizer-uk/encoder.onnx"
+    "verbalizer/lilnormalizer-uk/spans.onnx verbalizer/lilnormalizer-uk/spans.onnx"
+    "verbalizer/lilnormalizer-uk/decoder_step.onnx verbalizer/lilnormalizer-uk/decoder_step.onnx"
+    "verbalizer/lilnormalizer-uk/LICENSE verbalizer/lilnormalizer-uk/LICENSE"
 )
 
 echo "  voices.npz will be fetched from: $VOICES_URL"

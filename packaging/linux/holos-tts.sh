@@ -6,7 +6,15 @@ set -euo pipefail
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 export HOLOS_MODELS_DIR="${HOLOS_MODELS_DIR:-$DIR/models}"
-export HOLOS_VERBALIZER_DIR="${HOLOS_VERBALIZER_DIR:-$HOLOS_MODELS_DIR/verbalizer/gemma-int8}"
+if [ -z "${HOLOS_VERBALIZER_DIR+x}" ]; then
+    if [ -f "$HOLOS_MODELS_DIR/verbalizer/lilnormalizer-uk/config.json" ]; then
+        export HOLOS_VERBALIZER_DIR="$HOLOS_MODELS_DIR/verbalizer/lilnormalizer-uk"
+    elif [ -f "$HOLOS_MODELS_DIR/verbalizer/gemma-int8/model.onnx" ]; then
+        export HOLOS_VERBALIZER_DIR="$HOLOS_MODELS_DIR/verbalizer/gemma-int8"
+    else
+        export HOLOS_VERBALIZER_DIR="$HOLOS_MODELS_DIR/verbalizer/lilnormalizer-uk"
+    fi
+fi
 export HOLOS_SPEAKERS_DIR="${HOLOS_SPEAKERS_DIR:-$DIR/speakers}"
 export HOLOS_VOICE_ENCODER="${HOLOS_VOICE_ENCODER:-$HOLOS_MODELS_DIR/voice_encoder.onnx}"
 export HOLOS_HOST="${HOLOS_HOST:-127.0.0.1}"

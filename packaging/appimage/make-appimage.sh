@@ -27,10 +27,11 @@ required=(
     voice_encoder.onnx
     stress.trie
     accentor-lite.onnx
-    verbalizer/gemma-int8/model.onnx
-    verbalizer/gemma-int8/tokenizer.model
-    verbalizer/gemma-int8/config.json
-    verbalizer/gemma-int8/GEMMA-NOTICE.txt
+    verbalizer/lilnormalizer-uk/config.json
+    verbalizer/lilnormalizer-uk/encoder.onnx
+    verbalizer/lilnormalizer-uk/spans.onnx
+    verbalizer/lilnormalizer-uk/decoder_step.onnx
+    verbalizer/lilnormalizer-uk/LICENSE
 )
 for f in "${required[@]}"; do
     [ -s "$MODELS/$f" ] || { echo "missing model: $MODELS/$f" >&2; exit 1; }
@@ -65,7 +66,7 @@ cp "$HERE/holos-tts.png" "$APPDIR/usr/share/icons/hicolor/256x256/apps/holos-tts
 ln -sf holos-tts.png "$APPDIR/.DirIcon"
 
 cp "$REPO_ROOT/LICENSE" "$APPDIR/usr/share/doc/holos-tts/LICENSE"
-cp "$MODELS/verbalizer/gemma-int8/GEMMA-NOTICE.txt" "$APPDIR/usr/share/doc/holos-tts/GEMMA-NOTICE.txt"
+cp "$MODELS/verbalizer/lilnormalizer-uk/LICENSE" "$APPDIR/usr/share/doc/holos-tts/LILNORMALIZER-UK-LICENSE"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
     desktop-file-validate "$APPDIR/holos-tts.desktop"

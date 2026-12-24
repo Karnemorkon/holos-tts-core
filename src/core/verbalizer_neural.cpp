@@ -1,6 +1,7 @@
 #include "verbalizer_neural.h"
 
 #include "verbalizer_gemma.h"
+#include "verbalizer_lil.h"
 #include "ort_path.h"
 
 #include <onnxruntime_cxx_api.h>
@@ -757,6 +758,15 @@ std::string NeuralVerbalizer::verbalize(const std::string& text) {
 
 std::unique_ptr<NeuralVerbalizerBase> make_neural_verbalizer(const std::string& model_dir) {
     if (model_dir.empty()) return nullptr;
+    // lilnormalizer-uk (3 ONNX-графи + config.json) — основний український
+    // вербалізатор; Gemma лишається для відкату, M2M100 — legacy.
+    if (file_exists(path_join(model_dir, "encoder.onnx")) &&
+        file_exists(path_join(model_dir, "spans.onnx")) &&
+        file_exists(path_join(model_dir, "decoder_step.onnx")) &&
+        file_exists(path_join(model_dir, "config.json"))) {
+        auto v = make_lil_verbalizer(model_dir);
+        if (v) return v;
+    }
     // Gemma-нормалізатор (decoder-only, KV-кеш) впізнається за model.onnx.
     if (file_exists(path_join(model_dir, "model.onnx")))
         return make_gemma_verbalizer(model_dir);

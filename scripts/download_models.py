@@ -11,7 +11,7 @@ Default format is the multi-stage `holos-onnx` bundle:
   models/stress.trie
   models/accentor-lite.onnx
   models/voice_encoder.onnx
-  models/verbalizer/gemma-int8/...
+  models/verbalizer/lilnormalizer-uk/...
 
 Legacy single-graph layout (`--format legacy`):
   models/holos_cpu_int8.onnx
@@ -21,8 +21,9 @@ Legacy single-graph layout (`--format legacy`):
 
 Only files missing locally are fetched (adding a new model to the repo does
 not re-download the rest); --force re-downloads everything. The default bundle
-includes the Gemma-3-270M verbalizer, so a clean install starts with
-`verbalizer: "neural+rule"`.
+includes the lilnormalizer-uk verbalizer (3 ONNX graphs, v10), so a clean
+install starts with `verbalizer: "neural+rule"`. Legacy Gemma and M2M100
+verbalizers stay in the repo for rollback (--with-gemma / --with-m2m100).
 
 Verification is enabled by default: the bundle `SHA256SUMS` is checked (the
 voices.npz line is rewritten after the catalog refresh), and the voice catalog
@@ -32,7 +33,7 @@ is validated (17 unique names, 256 finite float32 values each) in both
 
 Usage:
   python3 scripts/download_models.py [--out DIR] [--repo REPO]
-      [--format legacy|bundle] [--force] [--with-m2m100]
+      [--format legacy|bundle] [--force] [--with-gemma] [--with-m2m100]
       [--voices-url URL] [--verify | --no-verify] [--verify-only]
 
 Requires: pip install huggingface_hub (not needed for --verify-only).
@@ -75,8 +76,11 @@ FLAT_MAP = {
 
 # Keep directory structure: repo_prefix -> local_prefix
 TREE_PREFIXES = {
-    "verbalizer/gemma-int8": "verbalizer/gemma-int8",
+    "verbalizer/lilnormalizer-uk": "verbalizer/lilnormalizer-uk",
 }
+
+# Legacy Gemma verbalizer (rollback / A-B): --with-gemma
+GEMMA_PREFIX = {"verbalizer/gemma-int8": "verbalizer/gemma-int8"}
 
 # Legacy backend (rollback / A-B): --with-m2m100
 M2M100_PREFIX = {"verbalizer/onnx-int8": "verbalizer/onnx-int8"}
@@ -347,6 +351,8 @@ def main() -> int:
     ap.add_argument("--token", default=os.environ.get("HF_TOKEN", ""))
     ap.add_argument("--force", action="store_true",
                     help="re-download even if models are already present")
+    ap.add_argument("--with-gemma", action="store_true",
+                    help="also download legacy Gemma verbalizer (verbalizer/gemma-int8)")
     ap.add_argument("--with-m2m100", action="store_true",
                     help="also download legacy M2M100 verbalizer (verbalizer/onnx-int8)")
     ap.add_argument("--format", choices=["legacy", "bundle"], default="bundle",
@@ -377,6 +383,8 @@ def main() -> int:
         tree_prefixes = dict(TREE_PREFIXES)
         format_name = "bundle"
 
+    if args.with_gemma:
+        tree_prefixes.update(GEMMA_PREFIX)
     if args.with_m2m100:
         tree_prefixes.update(M2M100_PREFIX)
         flat_map.pop("verbalizer/onnx-int8", None)
@@ -501,8 +509,10 @@ def main() -> int:
     print(f"  HOLOS_MODELS_DIR={out_abs} \\")
     if args.format == "bundle":
         print(f"  HOLOS_ONNX={os.path.join(out_abs, 'holos-onnx')} \\")
-    print(f"  HOLOS_VERBALIZER_DIR={os.path.join(out_abs, 'verbalizer', 'gemma-int8')} \\")
+    print(f"  HOLOS_VERBALIZER_DIR={os.path.join(out_abs, 'verbalizer', 'lilnormalizer-uk')} \\")
     print("  holos-server")
+    if args.with_gemma:
+        print(f"\nLegacy Gemma: HOLOS_VERBALIZER_DIR={os.path.join(out_abs, 'verbalizer', 'gemma-int8')}")
     if args.with_m2m100:
         print(f"\nLegacy M2M100: HOLOS_VERBALIZER_DIR={os.path.join(out_abs, 'verbalizer', 'onnx-int8')}")
     return 0

@@ -4,7 +4,13 @@
 
 Xeon 16 ядер, `HOLOS_THREADS=9`, теплий старт, медіана з 3 замірів.
 Cold start (процес → `healthz` 200): **~10 с** — engine (trie + TTS ONNX + accentor)
-~8.0 с, neural verbalizer (Gemma-3-270M) ~2.4 с; rule-only ≈ 8 с.
+~8.0 с, neural verbalizer (`lilnormalizer-uk`) ~0.95 с (legacy Gemma ~2.4 с);
+rule-only ≈ 8 с.
+
+> Таблиця нижче виміряна з **legacy Gemma-3-270M int8**; для типового
+> `lilnormalizer-uk` етап вербалізації на цифрах/датах коротший приблизно на
+> 2.5 с (див. замір нижче). Повний synthesis-бенчмарк для нового дефолту не
+> перезамірявся.
 
 | Текст | Режим | Частин | TTFB, мс (stream / WS) | total, мс | Аудіо, с | RTF | vb, мс | ort, мс |
 |---|---|---|---|---|---|---|---|---|
@@ -19,11 +25,17 @@ Cold start (процес → `healthz` 200): **~10 с** — engine (trie + TTS O
 - `TTFB` — `/v1/audio/speech` (stream) та `WS /api/ws/synthesize`; `total` — `/api/synthesize`.
 - Neural-вербалізація працює лише на текстах із цифрами (гейт `has_digits`); без цифр
   neural ≡ rule.
-- RSS: neural **1.07 ГБ**, rule-only (`HOLOS_VERBALIZER_DIR=""`) **468 МБ**; клонування
-  додає пік +~0.85 ГБ під час енролменту (звільняється після).
-- Вербалізатор: Gemma-3-270M-uk (ONNX int8, MatMul-only QInt8) замість M2M100-418M —
-  диск **764 → 226 МБ**, RSS **1.65 → 1.07 ГБ**, cold start vb **~4.6 → ~2.4 с**,
-  golden 46/46 vs Python-референс. M2M100 лишається в HF-репо для відкату.
+- RSS (таблиця вище, legacy Gemma): **1.07 ГБ**; rule-only (`HOLOS_VERBALIZER_DIR=""`)
+  **468 МБ**; з `lilnormalizer-uk` — **~0.6 ГБ** (rule + ~112 МБ вербалізатор).
+  Клонування додає пік +~0.85 ГБ під час енролменту (звільняється після).
+- Вербалізатор `lilnormalizer-uk` v10 (типово): 3 FP32 ONNX-графи, 52 МБ; C++ порт на
+  Xeon 4 потоки — ~109 мс/виклик (230 викликів за 25.0 с), cold start ~0.95 с,
+  max RSS ~112 МБ (лише verbalizer); Python-референс — median 128.5 мс (4 потоки),
+  198.7 мс (1 потік), RSS ~135 МБ; golden 61/61.
+- Legacy Gemma-3-270M-uk (ONNX int8, MatMul-only QInt8) свого часу замінив
+  M2M100-418M: диск **764 → 226 МБ**, RSS **1.65 → 1.07 ГБ**, cold start vb
+  **~4.6 → ~2.4 с**, golden 46/46 vs Python-референс. Gemma і M2M100 лишаються в
+  HF-репо для відкату (`--with-gemma` / `--with-m2m100`).
 - Цілі ТЗ (TTFB ≤ 200 мс, RTF < 0.25) на CPU не досягнуті — потрібні дрібніший
   стрімінг і оптимізації ORT (окремий етап).
 

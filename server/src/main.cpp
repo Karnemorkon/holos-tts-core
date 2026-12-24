@@ -122,7 +122,7 @@ struct Timings {
 // OpenAI-імена голосів -> мапінг на пресети (як _pick_voice у Python).
 const char* kOpenAIVoices[] = {"alloy", "echo", "fable", "onyx", "nova", "shimmer"};
 
-// Neural verbalizer (M2M100 ONNX int8); nullptr якщо недоступний.
+// Neural verbalizer (lilnormalizer-uk / legacy Gemma / M2M100); nullptr якщо недоступний.
 #ifdef HOLOS_WITH_VERBALIZER
 std::unique_ptr<holos::NeuralVerbalizerBase> g_neural;
 #endif

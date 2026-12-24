@@ -7,12 +7,14 @@
 # single-graph model is still supported via HOLOS_MODEL_FORMAT=legacy.
 #   force re-download: docker compose run --rm downloader python3 scripts/download_models.py --out models --format bundle --force
 #   legacy models:     docker compose run --rm downloader python3 scripts/download_models.py --out models --format legacy --force
+#   legacy Gemma verbalizer: add --with-gemma
 #   legacy M2M100 verbalizer: add --with-m2m100
 #
 # Cloned voices (UI): persisted in the holos_core_speakers volume (speakers/*.npy,
 # numpy-compatible with HolosTTS-hybrid); models volume stays read-only.
 #
-# Rule-only (no neural verbalizer, ~468 MB RSS instead of ~1.1 GB):
+# Rule-only (no neural verbalizer, ~468 MB RSS instead of ~0.6 GB with
+# lilnormalizer-uk or ~1.1 GB with legacy Gemma):
 #   set HOLOS_VERBALIZER_DIR="" (empty) in environment.
 
 services:
@@ -31,7 +33,7 @@ services:
       - HOLOS_ONNX=/app/models/holos-onnx
       - HOLOS_MODEL_FORMAT=${HOLOS_MODEL_FORMAT:-auto}
       # neural (default) | rule | off — також перемикається per-request через UI/API
-      - HOLOS_VERBALIZER_DIR=/app/models/verbalizer/gemma-int8
+      - HOLOS_VERBALIZER_DIR=/app/models/verbalizer/lilnormalizer-uk
       - HOLOS_PORT=8004
       - HOLOS_THREADS=${HOLOS_THREADS:-0}
       # Ліміти тексту в Unicode code points (0 = без ліміту); default 50000.

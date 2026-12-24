@@ -233,6 +233,14 @@ fn start_server_impl(app: &AppHandle) -> Result<String, String> {
     let mdir = models::models_dir();
     let sdir = mdir.parent().map(|p| p.join("speakers")).unwrap_or_else(|| PathBuf::from("speakers"));
 
+    let mut vb_dir = mdir.join("verbalizer").join("lilnormalizer-uk");
+    if !vb_dir.join("config.json").is_file() {
+        let gemma = mdir.join("verbalizer").join("gemma-int8");
+        if gemma.join("model.onnx").is_file() {
+            vb_dir = gemma;
+        }
+    }
+
     let mut cmd = app
         .shell()
         .sidecar("holos-server")
@@ -240,7 +248,7 @@ fn start_server_impl(app: &AppHandle) -> Result<String, String> {
         .env("HOLOS_HOST", "127.0.0.1")
         .env("HOLOS_PORT", port.to_string())
         .env("HOLOS_MODELS_DIR", &mdir)
-        .env("HOLOS_VERBALIZER_DIR", mdir.join("verbalizer").join("gemma-int8"))
+        .env("HOLOS_VERBALIZER_DIR", &vb_dir)
         .env("HOLOS_VOICE_ENCODER", mdir.join("voice_encoder.onnx"))
         .env("HOLOS_SPEAKERS_DIR", &sdir);
 

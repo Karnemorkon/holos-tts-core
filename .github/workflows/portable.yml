@@ -71,7 +71,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .model-cache
-          key: holos-models-v3-bundle-${{ runner.os }}
+          key: holos-models-v4-bundle-${{ runner.os }}
 
       - name: Download models
         run: |
@@ -85,7 +85,7 @@ jobs:
           VERSION="$(bin/holos-cli version)"
           HOLOS_OPEN_BROWSER=0 \
           HOLOS_MODELS_DIR="$GITHUB_WORKSPACE/.model-cache" \
-          HOLOS_VERBALIZER_DIR="$GITHUB_WORKSPACE/.model-cache/verbalizer/gemma-int8" \
+          HOLOS_VERBALIZER_DIR="$GITHUB_WORKSPACE/.model-cache/verbalizer/lilnormalizer-uk" \
           HOLOS_VOICE_ENCODER="$GITHUB_WORKSPACE/.model-cache/voice_encoder.onnx" \
           HOLOS_SPEAKERS_DIR="$GITHUB_WORKSPACE/.speakers" \
             ./holos-tts.sh > /tmp/portable.log 2>&1 &
@@ -162,7 +162,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .model-cache
-          key: holos-models-v3-bundle-${{ runner.os }}
+          key: holos-models-v4-bundle-${{ runner.os }}
 
       - name: Download models
         run: |
@@ -416,7 +416,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .model-cache
-          key: holos-models-v3-bundle-${{ runner.os }}
+          key: holos-models-v4-bundle-${{ runner.os }}
 
       - name: Download models
         shell: pwsh
@@ -432,7 +432,7 @@ jobs:
           $version = & "$bundle\bin\holos-cli.exe" version
           $env:PATH = "$bundle\bin;$env:PATH"
           $env:HOLOS_MODELS_DIR = "$env:GITHUB_WORKSPACE\.model-cache"
-          $env:HOLOS_VERBALIZER_DIR = "$env:HOLOS_MODELS_DIR\verbalizer\gemma-int8"
+          $env:HOLOS_VERBALIZER_DIR = "$env:HOLOS_MODELS_DIR\verbalizer\lilnormalizer-uk"
           $env:HOLOS_SPEAKERS_DIR = "$env:GITHUB_WORKSPACE\.speakers"
           $env:HOLOS_HOST = "127.0.0.1"
           $env:HOLOS_PORT = "8004"
@@ -620,7 +620,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .model-cache
-          key: holos-models-v3-bundle-${{ runner.os }}
+          key: holos-models-v4-bundle-${{ runner.os }}
 
       - name: Download models
         shell: pwsh
@@ -689,7 +689,7 @@ jobs:
           if (-not $version) { throw "version missing" }
           $python = (Get-Command python -ErrorAction Stop).Source
           $env:HOLOS_MODELS_DIR = "$env:GITHUB_WORKSPACE\.model-cache"
-          $env:HOLOS_VERBALIZER_DIR = "$env:HOLOS_MODELS_DIR\verbalizer\gemma-int8"
+          $env:HOLOS_VERBALIZER_DIR = "$env:HOLOS_MODELS_DIR\verbalizer\lilnormalizer-uk"
           $env:HOLOS_VOICE_ENCODER = "$env:HOLOS_MODELS_DIR\voice_encoder.onnx"
           $env:HOLOS_SPEAKERS_DIR = "$env:GITHUB_WORKSPACE\.speakers"
           $env:HOLOS_HOST = "127.0.0.1"
