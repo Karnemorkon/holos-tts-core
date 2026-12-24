@@ -43,6 +43,7 @@ find_package(ZLIB REQUIRED)
 # --- core library -----------------------------------------------------------
 add_library(holos_core
   src/core/text_prep.cpp
+  src/core/english_translit.cpp
   src/core/stress_dictionary.cpp
   src/core/tokenizer.cpp
   src/core/ipa_uk.cpp
