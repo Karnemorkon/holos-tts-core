@@ -120,7 +120,10 @@ Json::Value info_json(Pipeline& pipeline, const Options& opt) {
     j["version"] = opt.version;
     j["provider"] = pipeline.provider();
     j["threads"] = pipeline.synth ? pipeline.synth->intra_threads() : 0;
-    j["stress"] = "dictionary-accentor";
+    const bool lil_ready = pipeline.phonemizer && pipeline.phonemizer->lilstressor_loaded();
+    j["stress"] = lil_ready ? "dictionary-lilstressor" : "dictionary-accentor";
+    j["lilstressor_loaded"] = lil_ready;
+    j["lilstressor"] = pipeline.config().lilstressor;
     j["voices"] = static_cast<int>(pipeline.voice_names.size());
     j["custom_voices"] = static_cast<int>(pipeline.custom_voice_names().size());
     j["cloning"] = pipeline.cloning_ready();

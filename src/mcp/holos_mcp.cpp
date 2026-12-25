@@ -32,7 +32,7 @@ static constexpr socket_t kInvalidSocket = -1;
 #endif
 
 #ifndef HOLOS_VERSION
-#define HOLOS_VERSION "0.9.1"
+#define HOLOS_VERSION "0.9.2"
 #endif
 
 namespace {

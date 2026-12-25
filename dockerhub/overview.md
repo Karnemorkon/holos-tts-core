@@ -8,7 +8,8 @@
 Production-ready **Ukrainian text-to-speech** service in a single container:
 **C++20 + ONNX Runtime**, no Python and no PyTorch at runtime. REST API,
 OpenAI-compatible endpoint, WebSocket streaming and a built-in Web UI with **voice cloning**,
-**multi-speaker dialogue** and **English transliteration**. Current release: **0.9.1**.
+**multi-speaker dialogue**, **contextual Ukrainian stress** (`lilstressor-uk` INT8)
+and **English transliteration**. Current release: **0.9.2**.
 
 > **Disclaimer:** independent community project, not an official product of the original
 > neural network author ([patriotyk](https://github.com/patriotyk)). Model weights are
@@ -21,8 +22,10 @@ OpenAI-compatible endpoint, WebSocket streaming and a built-in Web UI with **voi
 - **Voice cloning** from a WAV sample (ONNX voice encoder)
 - **INT8 ONNX generator** on CPU — no GPU required, x86-64 and ARM64
 - **Automatic verbalization**: `lilnormalizer-uk` v10 (3 FP32 ONNX graphs, default), legacy Gemma-3-270M int8, C++ rules (`rule`), or `off`
-- **Stress accentuation**: marisa-trie dictionary (2.9M word forms) + accentor-lite ONNX for OOV —
-  **98.4% stress accuracy** vs the author's pipeline
+- **Stress accentuation**: contextual `lilstressor-uk` INT8 ONNX (22.4 MB, Apache-2.0) for
+  homonyms/OOV with `stress.trie` + `accentor-lite` fallback — **97.75% accuracy** on
+  `uk-stressbench` dev500 (vs 84.27% for the legacy chain); manual `+`/U+0301 and
+  `stress_user.txt` always take priority
 - **Streaming**: OpenAI-style chunked response and WebSocket (`/api/ws/synthesize`)
 - **Multi-speaker dialogue**: `POST /api/synthesize_dialogue` — per-segment voices, speed and
   optional overlap offsets (polyphony); dialog editor in the Web UI
@@ -60,7 +63,7 @@ the model-downloader script, then use the published image instead of building:
 git clone https://github.com/Karnemorkon/holos-tts-core.git
 cd holos-tts-core
 # in docker-compose.yml replace the `build:` block with:
-#   image: morkon06/holostts-core:0.9.1
+#   image: morkon06/holostts-core:0.9.2
 docker compose up -d
 ```
 
@@ -69,7 +72,7 @@ Minimal compose (the full version with resource limits and healthcheck is in the
 ```yaml
 services:
   holos-core:
-    image: morkon06/holostts-core:0.9.1
+    image: morkon06/holostts-core:0.9.2
     container_name: holos-core
     ports:
       - "8004:8004"
@@ -104,12 +107,12 @@ volumes:
   holos_core_speakers:
 ```
 
-The `downloader` fetches the public models (~0.6 GB, no token) on first start;
+The `downloader` fetches the public models (~0.7 GB, no token) on first start;
 subsequent starts skip existing files. Then open **http://localhost:8004/** and check:
 
 ```bash
 curl http://localhost:8004/healthz
-# {"status":"ok","engine":"holos-tts-core-native","version":"0.9.1","cloning":true,...}
+# {"status":"ok","engine":"holos-tts-core-native","version":"0.9.2","cloning":true,...}
 ```
 
 ## Web UI and voice cloning
@@ -185,12 +188,14 @@ with `HOLOS_MCP_URL` (default `http://127.0.0.1:8004/mcp`). The image also ships
 
 > `HOLOS_VERBALIZER_DIR` defaults to `lilnormalizer-uk` in the image; if those files
 > are absent the server falls back to `rule`. Legacy `gemma-int8` stays in the model
-> repo for rollback (`download_models.py --with-gemma`).
+> repo for rollback (`download_models.py --with-gemma`). The contextual stress model
+> is auto-detected at `$HOLOS_MODELS_DIR/stress/lilstressor-int8/model.onnx`
+> (`HOLOS_LILSTRESSOR` to override, `HOLOS_STRESS_BACKEND=legacy|off` to roll back).
 
 ## Image tags
 
 - `latest` — latest release
-- `0.9.1` — pinned release
+- `0.9.2` — pinned release
 - Published only from `v*` tags; there are no `sha-*` tags.
 - Both tags are multi-arch manifests (`linux/amd64` + `linux/arm64`); the ARM64 image
   passes a runtime smoke test (healthz, synthesis, clone) before publication.
@@ -202,6 +207,7 @@ with `HOLOS_MCP_URL` (default `http://127.0.0.1:8004/mcp`). The image also ships
   [Configuration](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/CONFIGURATION.md) ·
   [Models](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/MODELS.md) ·
   [Migration 0.8.9](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/MIGRATION.md) ·
+  [Release 0.9.2](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/RELEASE-0.9.2.md) ·
   [Release 0.9.1](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/RELEASE-0.9.1.md) ·
   [CLI](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/CLI.md) ·
   [MCP](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/MCP.md) ·
@@ -217,5 +223,6 @@ Project code: see [LICENSE](https://github.com/Karnemorkon/holos-tts-core/blob/m
 Built-in voices are CC0-1.0
 ([Morkon/holos-voices-uk-cc0](https://huggingface.co/datasets/Morkon/holos-voices-uk-cc0)).
 Model weights remain under their original licenses: TTS bundle weights are MIT;
-`verbalizer/lilnormalizer-uk` weights are Apache-2.0; legacy `gemma-int8` is under
-Gemma Terms of Use. See the model repo README for details.
+`verbalizer/lilnormalizer-uk` and derived `stress/lilstressor-int8` weights (from
+[skypro1111/lilstressor-uk](https://huggingface.co/skypro1111/lilstressor-uk)) are
+Apache-2.0; legacy `gemma-int8` is under Gemma Terms of Use. See the model repo README for details.

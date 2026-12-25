@@ -9,6 +9,8 @@
 #   legacy models:     docker compose run --rm downloader python3 scripts/download_models.py --out models --format legacy --force
 #   legacy Gemma verbalizer: add --with-gemma
 #   legacy M2M100 verbalizer: add --with-m2m100
+#   skip contextual lilstressor-uk INT8 (~23 MB): add --no-lilstressor
+#   roll back to trie+accentor stress: set HOLOS_STRESS_BACKEND=legacy
 #
 # Cloned voices (UI): persisted in the holos_core_speakers volume (speakers/*.npy,
 # numpy-compatible with HolosTTS-hybrid); models volume stays read-only.

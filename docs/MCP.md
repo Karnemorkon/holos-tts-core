@@ -206,8 +206,10 @@ MCP-версія **строго** перевіряє `mode`: невідомий 
 Аргументів немає. Повертає JSON-текст зі станом сервера: `status`, `engine`,
 `version`, `provider`, `threads`, `stress`, `voices`, `custom_voices`, `cloning`,
 `max_text_chars`, `max_nonstream_chars`, `model_format` (`bundle`/`legacy`),
-`verbalizer` (`neural+rule`/`rule`), шляхи `models_dir`, `onnx`, `accentor`,
-`voice_encoder`, `speakers_dir`, `verbalizer_dir`; для бандла також
+`verbalizer` (`neural+rule`/`rule`), `stress` (`dictionary-lilstressor`/
+`dictionary-accentor`), `lilstressor_loaded`, шляхи `models_dir`, `onnx`,
+`accentor`, `lilstressor`, `voice_encoder`, `speakers_dir`, `verbalizer_dir`;
+для бандла також
 `sample_rate`, `samples_per_frame`, `max_frames`, `streaming`; для legacy —
 `streaming: false`.
 

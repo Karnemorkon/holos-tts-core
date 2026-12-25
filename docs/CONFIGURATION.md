@@ -92,7 +92,7 @@ $env:HOLOS_EXPORT_DIR = "$env:LOCALAPPDATA\holos-tts\exports"
 HOLOS_MAX_TEXT_CHARS=200000 \
 HOLOS_MAX_NONSTREAM_CHARS=200000 \
 HOLOS_EXPORT_DIR="$HOME/.local/share/holos-tts-core/exports" \
-./holos-tts-core-0.9.1-x86_64.AppImage
+./holos-tts-core-0.9.2-x86_64.AppImage
 ```
 
 Постійно для запуску з меню/ярлика — `~/.config/environment.d/90-holos.conf`
@@ -111,7 +111,7 @@ HOLOS_EXPORT_DIR=/home/ВАШ_КОРИСТУВАЧ/.local/share/holos-tts-core/e
 export HOLOS_MAX_TEXT_CHARS=200000
 export HOLOS_MAX_NONSTREAM_CHARS=200000
 export HOLOS_EXPORT_DIR="$HOME/.local/share/holos-tts-core/exports"
-exec "$HOME/Applications/holos-tts-core-0.9.1-x86_64.AppImage" "$@"
+exec "$HOME/Applications/holos-tts-core-0.9.2-x86_64.AppImage" "$@"
 ```
 
 Логи AppImage — `~/.local/share/holos-tts-core/logs/sidecar.log` (або під
@@ -124,7 +124,7 @@ exec "$HOME/Applications/holos-tts-core-0.9.1-x86_64.AppImage" "$@"
 | Тег | Архітектури | Для чого |
 |---|---|---|
 | `latest` | linux/amd64 + linux/arm64 | останній реліз; оновлюється лише з тегів `v*` |
-| `vX.Y.Z` (напр. `0.9.1`) | linux/amd64 + linux/arm64 | пін релізу |
+| `vX.Y.Z` (напр. `0.9.2`) | linux/amd64 + linux/arm64 | пін релізу |
 
 `sha-*`-тегів немає: Docker Hub публікується лише з тегів `v*`. ARM64 збирається нативно
 (`ubuntu-24.04-arm`, без QEMU) і проходить runtime-смоук (healthz + синтез + клон)
@@ -139,7 +139,7 @@ exec "$HOME/Applications/holos-tts-core-0.9.1-x86_64.AppImage" "$@"
 ```yaml
 services:
   holos-core:
-    image: morkon06/holostts-core:0.9.1
+    image: morkon06/holostts-core:0.9.2
     container_name: holos-core
     ports:
       - "8004:8004"

@@ -26,6 +26,10 @@ required=(
     holos-onnx/voices.npz
     voice_encoder.onnx
     stress.trie
+    stress/lilstressor-int8/config.json
+    stress/lilstressor-int8/model.onnx
+    stress/lilstressor-int8/LICENSE-APACHE-2.0.txt
+    stress/lilstressor-int8/NOTICE.md
     accentor-lite.onnx
     verbalizer/lilnormalizer-uk/config.json
     verbalizer/lilnormalizer-uk/encoder.onnx
@@ -67,6 +71,8 @@ ln -sf holos-tts.png "$APPDIR/.DirIcon"
 
 cp "$REPO_ROOT/LICENSE" "$APPDIR/usr/share/doc/holos-tts/LICENSE"
 cp "$MODELS/verbalizer/lilnormalizer-uk/LICENSE" "$APPDIR/usr/share/doc/holos-tts/LILNORMALIZER-UK-LICENSE"
+cp "$MODELS/stress/lilstressor-int8/LICENSE-APACHE-2.0.txt" "$APPDIR/usr/share/doc/holos-tts/LILSTRESSOR-UK-LICENSE-APACHE-2.0.txt"
+cp "$MODELS/stress/lilstressor-int8/NOTICE.md" "$APPDIR/usr/share/doc/holos-tts/LILSTRESSOR-UK-NOTICE.md"
 
 if command -v desktop-file-validate >/dev/null 2>&1; then
     desktop-file-validate "$APPDIR/holos-tts.desktop"
