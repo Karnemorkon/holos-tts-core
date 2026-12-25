@@ -12,8 +12,8 @@
 ## Linux AppImage (GUI)
 
 ```bash
-chmod +x holos-tts-core-0.9.0-x86_64.AppImage
-./holos-tts-core-0.9.0-x86_64.AppImage
+chmod +x holos-tts-core-0.9.1-x86_64.AppImage
+./holos-tts-core-0.9.1-x86_64.AppImage
 ```
 
 - Відкриває нативне вікно HolosTTS; перший запуск завантажує моделі (~0.8 ГБ)
@@ -22,11 +22,11 @@ chmod +x holos-tts-core-0.9.0-x86_64.AppImage
 - Потрібен системний **WebKitGTK 4.1** (Debian/Ubuntu: `libwebkit2gtk-4.1-0`; зазвичай
   уже встановлений). WebKit/GTK/GStreamer в AppImage **не** входять.
 - Потрібен **FUSE2**: Debian/Ubuntu — `libfuse2t64`, Arch — `fuse2`, Fedora — `fuse-libs`.
-  Без FUSE: `APPIMAGE_EXTRACT_AND_RUN=1 ./holos-tts-core-0.9.0-x86_64.AppImage`.
+  Без FUSE: `APPIMAGE_EXTRACT_AND_RUN=1 ./holos-tts-core-0.9.1-x86_64.AppImage`.
 - Закриття вікна зупиняє сервер; логи сайдкара —
   `~/.local/share/holos-tts-core/logs/sidecar.log`.
 - `HOLOS_PORT` — фіксований порт; `XDG_DATA_HOME` — інший каталог даних.
-- Ліміти тексту (env): `HOLOS_MAX_TEXT_CHARS=200000 ./holos-tts-core-0.9.0-x86_64.AppImage`
+- Ліміти тексту (env): `HOLOS_MAX_TEXT_CHARS=200000 ./holos-tts-core-0.9.1-x86_64.AppImage`
   (постійні приклади для AppImage й Windows — у [CONFIGURATION.md](CONFIGURATION.md)).
 
 ### Особливості середовищ
@@ -39,15 +39,18 @@ chmod +x holos-tts-core-0.9.0-x86_64.AppImage
 - **Тайлові WM (i3/sway/Hyprland тощо)**: мінімальний розмір вікна може ігноруватися,
   а файловий діалог — тайлитися. Додайте floating-правило для вікна HolosTTS.
 - **Wayland + NVIDIA (proprietary)**: у разі порожнього вікна або артефактів спробуйте
-  `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./holos-tts-core-0.9.0-x86_64.AppImage`.
+  `WEBKIT_DISABLE_DMABUF_RENDERER=1 ./holos-tts-core-0.9.1-x86_64.AppImage`.
 - **NixOS**: запускайте через `appimage-run` або з `APPIMAGE_EXTRACT_AND_RUN=1`.
 - Автоматичний смоук виконується під Xvfb; візуальна поведінка залежить від
   системного WebKitGTK і конкретного DE.
+- Сервер відкриває MCP-ендпоінт `POST /mcp` (`http://127.0.0.1:<порт>/mcp`); окремі
+  `holos-cli`/`holos-mcp` у графічний AppImage не входять (вони є в `tar.gz`, Docker і
+  Windows `zip`).
 
 ## Linux tar.gz
 
 ```bash
-tar xzf holos-tts-core-0.9.0-linux-x64.tar.gz
+tar xzf holos-tts-core-0.9.1-linux-x64.tar.gz
 cd holos-tts-core
 ./download-models.sh
 ./holos-tts.sh          # UI: http://127.0.0.1:8004/
@@ -56,6 +59,15 @@ cd holos-tts-core
 Моделі та клоновані голоси лежать у `models/` і `speakers/` поруч із лаунчером, тож
 каталог можна переносити цілком.
 
+У бандлі також є:
+
+- `bin/holos-cli` — автономний CLI (сам знаходить `../models` і `../speakers`):
+  `./bin/holos-cli info`, `./bin/holos-cli synth --stream "Привіт" | ...`,
+  `./bin/holos-cli clone --name "Мій голос" sample.wav` — див. [CLI.md](CLI.md).
+- `bin/holos-mcp` — stdio-проксі MCP: `HOLOS_MCP_URL` типово
+  `http://127.0.0.1:8004/mcp`, `--url` перевизначає; сервер має бути запущений
+  (`./holos-tts.sh`) — див. [MCP.md](MCP.md).
+
 ## Windows x64
 
 Потрібен Visual C++ Redistributable 2015–2022.
@@ -63,7 +75,7 @@ cd holos-tts-core
 ### Інсталятор
 
 ```powershell
-.\holos-tts-core-0.9.0-windows-x64-setup.exe
+.\holos-tts-core-0.9.1-windows-x64-setup.exe
 ```
 
 Інсталятор ставить застосунок у каталог користувача (`%LOCALAPPDATA%\HolosTTS\`),
@@ -75,11 +87,22 @@ cd holos-tts-core
 ### Портативний ZIP
 
 ```powershell
-Expand-Archive holos-tts-core-0.9.0-windows-x64.zip -DestinationPath .
+Expand-Archive holos-tts-core-0.9.1-windows-x64.zip -DestinationPath .
 cd holos-tts-core
 powershell -ExecutionPolicy Bypass -File download-models.ps1
 holos-tts.bat
 ```
+
+У ZIP також є `bin\holos-cli.exe` (автономний CLI) і `bin\holos-mcp.exe`
+(stdio-проксі MCP) — див. [CLI.md](CLI.md) і [MCP.md](MCP.md). Наприклад:
+
+```powershell
+.\bin\holos-cli.exe info
+.\bin\holos-cli.exe synth --stream --out audio.pcm "Привіт"
+```
+
+NSIS-інсталятор ставить GUI та сервер (MCP `/mcp` працює); `holos-cli.exe` і
+`holos-mcp.exe` є в ZIP-бандлі.
 
 ### Faugus / Wine (експериментально)
 

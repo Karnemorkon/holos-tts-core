@@ -6,7 +6,7 @@ param(
 $ErrorActionPreference = "Stop"
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 
-foreach ($exe in @("holos-server.exe", "holos-cli.exe")) {
+foreach ($exe in @("holos-server.exe", "holos-cli.exe", "holos-mcp.exe")) {
     if (-not (Test-Path (Join-Path $Prefix "bin\$exe"))) {
         throw "missing $Prefix\bin\$exe"
     }

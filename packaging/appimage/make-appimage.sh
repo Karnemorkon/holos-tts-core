@@ -12,7 +12,7 @@ APPDIR="${APPDIR:-$REPO_ROOT/build/appimage/AppDir}"
 APPIMAGETOOL="${APPIMAGETOOL:-$REPO_ROOT/build/appimage/appimagetool-x86_64.AppImage}"
 APPIMAGETOOL_URL="${APPIMAGETOOL_URL:-https://github.com/AppImage/appimagetool/releases/download/1.9.1/appimagetool-x86_64.AppImage}"
 
-for exe in holos-server holos-cli; do
+for exe in holos-server holos-cli holos-mcp; do
     [ -x "$BUNDLE/bin/$exe" ] || { echo "missing $BUNDLE/bin/$exe" >&2; exit 1; }
 done
 

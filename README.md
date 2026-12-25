@@ -12,7 +12,8 @@
 > (REST + OpenAI-compatible + WebSocket + Web UI, port 8004) in **C++20 + ONNX Runtime** —
 > no Python at runtime. 17 CC0 voices, voice cloning, neural verbalization, stress (98.4%
 > vs the author's pipeline), multi-speaker dialogue and English transliteration;
-> multi-arch `linux/amd64` + `linux/arm64`. Current release: **0.9.0**.
+> native CLI (`holos-cli`) and MCP server (`/mcp` + `holos-mcp` stdio proxy);
+> multi-arch `linux/amd64` + `linux/arm64`. Current release: **0.9.1**.
 
 Нативне C++ ядро українського синтезу мовлення: один бінарник + ONNX Runtime, без Python
 у рантаймі. Перший запуск довантажує моделі (~0.8 ГБ, багатоетапний бандл
@@ -53,9 +54,11 @@
   невідомі all-caps абревіатури ≤6 літер спеллюються, токени з цифрами (`4G`, `COVID-19`)
   лишаються без змін; регресійні тести.
 - **API-паритет з HolosTTS-hybrid**: та сама схема запитів/відповідей, тривалість аудіо Δ ≤0.02 с.
+- **Нативний CLI `holos-cli`**: синтез WAV/PCM, потоковий вивід `--stream` (raw PCM у stdout або потоковий WAV), `info`, `voices`, `verbalize`, `phonemes`, `stress`, `clone`, `delete-voice`; працює без сервера й Python.
+- **MCP-сервер**: `POST /mcp` (stateless Streamable HTTP, JSON-RPC 2.0) із 7 інструментами (`synthesize`, `synthesize_dialogue`, `list_voices`, `clone_voice`, `delete_voice`, `verbalize`, `info`) і stdio-проксі `holos-mcp` для MCP-клієнтів.
 - **Docker**: multi-arch образ ~290 МБ (amd64 + arm64), named volumes, healthcheck, ліміти CPU/RAM.
 - **Портативні збірки без Docker**: Linux x64 (AppImage з GUI, tar.gz) і Windows x64
-  (NSIS-інсталятор, zip); 81 unit/golden-тест.
+  (NSIS-інсталятор, zip); 93 ctest-перевірки (unit/golden + CLI).
 
 ## Швидкий старт
 
@@ -69,7 +72,7 @@ curl http://localhost:8004/healthz
 ```
 
 Ознака готовності:
-`{"status":"ok","engine":"holos-tts-core-native","version":"0.9.0","verbalizer":"neural+rule","stress":"dictionary-accentor","cloning":true,...}`.
+`{"status":"ok","engine":"holos-tts-core-native","version":"0.9.1","verbalizer":"neural+rule","stress":"dictionary-accentor","cloning":true,...}`.
 
 Потрібен Docker + Compose і ≥1 ГБ RAM (`lilnormalizer-uk`-дефолт тримає ~0.6 ГБ RSS;
 legacy Gemma — ~1.1 ГБ; rule-only — ~468 МБ).
@@ -89,10 +92,10 @@ curl -s -X POST http://localhost:8004/v1/audio/speech \
 
 Образ: [`morkon06/holostts-core`](https://hub.docker.com/r/morkon06/holostts-core) —
 multi-arch **linux/amd64 + linux/arm64**. Публікується лише з тегів `v*`:
-`0.9.0` (пін релізу) і `latest`. Тегів `sha-*` більше немає.
+`0.9.1` (пін релізу) і `latest`. Тегів `sha-*` більше немає.
 
 Образ **не містить моделей**. Найпростіше — compose з репозиторію: замініть у
-`docker-compose.yml` блок `build:` на `image: morkon06/holostts-core:0.9.0`, сервіс
+`docker-compose.yml` блок `build:` на `image: morkon06/holostts-core:0.9.1`, сервіс
 `downloader` довантажить моделі. Повний приклад, ліміти й альтернативи —
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md#docker-hub).
 
@@ -106,8 +109,10 @@ multi-arch **linux/amd64 + linux/arm64**. Публікується лише з �
 | Linux x64 | `holos-tts-core-<версія>-linux-x64.tar.gz` | glibc ≥ 2.35 (Ubuntu 22.04+) |
 | Windows x64 | `holos-tts-core-<версія>-windows-x64-setup.exe` / `-windows-x64.zip` | Windows 10/11 + VC++ 2015–2022 |
 
-Усі збірки довантажують моделі (~0.8 ГБ, бандл `holos-onnx`) при першому запуску. Вимоги, DE-нюанси
-(GNOME/XFCE/LXQt/тайли), Wayland+NVIDIA і логи — [docs/PORTABLE.md](docs/PORTABLE.md).
+Усі збірки довантажують моделі (~0.8 ГБ, бандл `holos-onnx`) при першому запуску. У Linux `tar.gz` і
+Windows `zip` також є `bin/holos-cli` (`holos-cli.exe`) і `bin/holos-mcp` (`holos-mcp.exe`); сервер
+усіх збірок відкриває `POST /mcp`. Вимоги, DE-нюанси (GNOME/XFCE/LXQt/тайли), Wayland+NVIDIA і
+логи — [docs/PORTABLE.md](docs/PORTABLE.md).
 
 ## Моделі
 
@@ -148,18 +153,22 @@ python3 scripts/download_models.py --out models
 
 `POST /api/synthesize`, `POST /api/synthesize_dialogue` (мульти-спікер), `POST /api/verbalize`, `GET /api/voices`, `POST/DELETE /api/voices`,
 `GET/POST /api/stress-user`, `DELETE /api/stress-user/{word}` (словник наголосів),
-`GET /healthz`, OpenAI-сумісний `POST /v1/audio/speech` і WebSocket `/api/ws/synthesize`.
-Автентифікації немає; докладно — [docs/API.md](docs/API.md).
+`GET /healthz`, OpenAI-сумісний `POST /v1/audio/speech`, WebSocket `/api/ws/synthesize`
+і MCP-сервер `POST /mcp` (Streamable HTTP, JSON-RPC 2.0). Автентифікації немає; докладно —
+[docs/API.md](docs/API.md), [docs/CLI.md](docs/CLI.md), [docs/MCP.md](docs/MCP.md).
 
 ## Документація
 
 | Документ | Про що |
 |---|---|
 | [API](docs/API.md) | REST, OpenAI, WebSocket, клонування голосу |
+| [CLI](docs/CLI.md) | `holos-cli`: synth/--stream, info, voices, clone, delete-voice |
+| [MCP](docs/MCP.md) | `/mcp` (Streamable HTTP) і stdio-проксі `holos-mcp` |
 | [Конфігурація](docs/CONFIGURATION.md) | змінні, теги образів, compose, ліміти |
 | [Моделі](docs/MODELS.md) | склад, завантаження, legacy-вербалізатор |
 | [Міграція 0.8.9](docs/MIGRATION.md) | 29 CC0 → 17 CC0-голосів, приклади, відкат |
-| [Реліз 0.9.0](docs/RELEASE-0.9.0.md) | новий вербалізатор і транслітерація |
+| [Реліз 0.9.1](docs/RELEASE-0.9.1.md) | CLI, MCP, спільний пайплайн, стрімінг |
+| [Реліз 0.9.0](docs/RELEASE-0.9.0.md) | `lilnormalizer-uk` за замовчуванням і транслітерація |
 | [Архітектура](docs/ARCHITECTURE.md) | пайплайн, стрес, вербалізація, структура |
 | [Бенчмарки](docs/BENCHMARKS.md) | латентність, RSS, паритет з hybrid, методика |
 | [Збірка з джерела](docs/BUILDING.md) | cmake, golden-тести, нативний запуск |

@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(holos-tts-core VERSION 0.9.0 LANGUAGES CXX)
+project(holos-tts-core VERSION 0.9.1 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 if(MSVC)
@@ -60,7 +60,7 @@ else()
 endif()
 
 if(HOLOS_WITH_ORT)
-  target_sources(holos_core PRIVATE src/core/phonemize.cpp src/core/synth.cpp src/core/voices.cpp src/core/audio.cpp src/core/accentor.cpp src/core/audio_io.cpp src/core/voice_encoder.cpp src/core/bundle.cpp src/core/bundle_synthesizer.cpp)
+  target_sources(holos_core PRIVATE src/core/phonemize.cpp src/core/synth.cpp src/core/voices.cpp src/core/audio.cpp src/core/accentor.cpp src/core/audio_io.cpp src/core/voice_encoder.cpp src/core/bundle.cpp src/core/bundle_synthesizer.cpp src/core/pipeline.cpp)
   target_compile_definitions(holos_core PUBLIC HOLOS_WITH_ORT=1)
   target_link_libraries(holos_core PRIVATE dr_wav)
   if(HOLOS_ORT_ROOT)
@@ -116,9 +116,22 @@ if(HOLOS_WITH_VERBALIZER)
 endif()
 
 # --- CLI --------------------------------------------------------------------
-add_executable(holos-cli src/cli/holos_cli.cpp)
+add_executable(holos-cli src/cli/holos_cli.cpp src/cli/cli_args.cpp)
 target_link_libraries(holos-cli PRIVATE holos_core)
+if(WIN32)
+  target_link_libraries(holos-cli PRIVATE shell32)
+  target_compile_definitions(holos-cli PRIVATE NOMINMAX)
+endif()
 target_compile_definitions(holos-cli PRIVATE HOLOS_VERSION="${PROJECT_VERSION}")
+
+# --- MCP stdio proxy ---------------------------------------------------------
+add_executable(holos-mcp src/mcp/holos_mcp.cpp)
+target_link_libraries(holos-mcp PRIVATE nlohmann_json::nlohmann_json)
+target_compile_definitions(holos-mcp PRIVATE HOLOS_VERSION="${PROJECT_VERSION}")
+if(WIN32)
+  target_link_libraries(holos-mcp PRIVATE ws2_32)
+  target_compile_definitions(holos-mcp PRIVATE NOMINMAX)
+endif()
 
 # --- dev tools (не входять у типову збірку) ---------------------------------
 # stress-dump: stdin -> текст з U+0301 через holos::stress_text (той самий шлях,
@@ -135,7 +148,7 @@ endif()
 
 # --- install (Docker runtime image) -----------------------------------------
 include(GNUInstallDirs)
-install(TARGETS holos-cli RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+install(TARGETS holos-cli holos-mcp RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 if(HOLOS_WITH_SERVER)
   install(TARGETS holos-server RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 endif()

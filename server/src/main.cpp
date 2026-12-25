@@ -4,17 +4,16 @@
 
 #include <filesystem>
 
+#include "mcp.h"
 #include "core/audio.h"
 #include "core/audio_io.h"
 #include "core/custom_voices.h"
 #include "core/phonemize.h"
+#include "core/pipeline.h"
 #include "core/synth.h"
 #include "core/text_limits.h"
 #include "core/tokenizer.h"
 #include "core/verbalizer.h"
-#ifdef HOLOS_WITH_VERBALIZER
-#include "core/verbalizer_neural.h"
-#endif
 #include "core/voice_encoder.h"
 #include "core/voices.h"
 
@@ -50,12 +49,10 @@ using namespace drogon;
 namespace {
 
 std::string env(const char* k, const std::string& def) {
-    const char* v = std::getenv(k);
-    return v && *v ? std::string(v) : def;
+    return holos::env_or(k, def);
 }
 int env_int(const char* k, int def) {
-    const char* v = std::getenv(k);
-    return v && *v ? std::atoi(v) : def;
+    return holos::env_int_or(k, def);
 }
 
 // Ліміти довжини тексту — в Unicode code points (див. core/text_limits.h).
@@ -69,39 +66,6 @@ size_t g_max_text_chars = 50000;
 size_t g_max_nonstream_chars = 50000;
 std::string g_export_dir = "/tmp/holos-exports";
 
-size_t env_chars_limit(const char* key, size_t def) {
-    const char* v = std::getenv(key);
-    if (!v || !*v) return def;
-    errno = 0;
-    char* end = nullptr;
-    const long long n = std::strtoll(v, &end, 10);
-    if (errno != 0 || end == v || *end != '\0' || n < 0) {
-        LOG_WARN << "некоректне " << key << "='" << v
-                 << "' (очікується ціле >= 0); використовую типове " << def;
-        return def;
-    }
-    return static_cast<size_t>(n);
-}
-
-// HOLOS_MODEL_FORMAT: auto (дефолт) | legacy | bundle.
-holos::SynthesizerMode parse_model_format(const std::string& fmt) {
-    if (fmt == "legacy") return holos::SynthesizerMode::Legacy;
-    if (fmt == "bundle") return holos::SynthesizerMode::Bundle;
-    return holos::SynthesizerMode::Auto;
-}
-
-// HOLOS_ONNX: явний шлях має приоритет; інакше auto — бандл holos-onnx
-// (якщо є маніфест), інакше legacy-граф у каталозі моделей.
-std::string resolve_onnx(const std::string& models, const std::string& fmt) {
-    const std::string legacy = models + "/holos_cpu_int8.onnx";
-    const std::string bundle = models + "/holos-onnx";
-    if (const char* v = std::getenv("HOLOS_ONNX"); v && *v) return v;
-    if (fmt == "legacy") return legacy;
-    if (fmt == "bundle") return bundle;
-    std::error_code ec;
-    return std::filesystem::is_regular_file(bundle + "/holos_onnx.json", ec) ? bundle : legacy;
-}
-
 // Інструментування латентності (TTFB/RTF). Типово ВИМКНЕНО (прод-режим):
 // HOLOS_METRICS=1 -> лог [metrics] на запит + timings у відповідях/заголовках.
 bool g_metrics = env_int("HOLOS_METRICS", 0) != 0;
@@ -113,23 +77,14 @@ double ms_since(Clock::time_point t) {
     return std::chrono::duration<double, std::milli>(Clock::now() - t).count();
 }
 
-struct Timings {
-    double vb_ms = 0, phon_ms = 0, ort_ms = 0, encode_ms = 0;
-    double ttfb_ms = -1, total_ms = 0;
-    int parts = 0;
-};
+using holos::Timings;
+using holos::VbMode;
+using holos::vb_mode_name;
 
 // OpenAI-імена голосів -> мапінг на пресети (як _pick_voice у Python).
 const char* kOpenAIVoices[] = {"alloy", "echo", "fable", "onyx", "nova", "shimmer"};
 
-// Neural verbalizer (lilnormalizer-uk / legacy Gemma / M2M100); nullptr якщо недоступний.
-#ifdef HOLOS_WITH_VERBALIZER
-std::unique_ptr<holos::NeuralVerbalizerBase> g_neural;
-#endif
-
 // Режим автовербалізації: "neural" (типово, якість) | "rule" (швидкість) | false/Off.
-enum class VbMode { Off, Rule, Neural };
-
 VbMode parse_vb_mode(const Json::Value& j) {
     if (!j.isMember("auto_verbalize")) return VbMode::Neural;
     const Json::Value& v = j["auto_verbalize"];
@@ -141,14 +96,6 @@ VbMode parse_vb_mode(const Json::Value& j) {
         if (s == "off" || s == "false" || s == "0" || s == "none") return VbMode::Off;
     }
     return VbMode::Neural;
-}
-
-const char* vb_mode_name(VbMode m) {
-    switch (m) {
-        case VbMode::Off: return "off";
-        case VbMode::Rule: return "rule";
-        default: return "neural";
-    }
 }
 
 void log_metrics(const char* api, VbMode mode, const Timings& t, double audio_sec) {
@@ -192,228 +139,16 @@ void add_timing_headers(const HttpResponsePtr& resp, const Timings& t, double au
         resp->addHeader("X-Holos-Rtf", std::to_string(t.total_ms / 1000.0 / audio_sec));
 }
 
-std::string apply_verbalize(VbMode m, const std::string& text) {
-    switch (m) {
-        case VbMode::Off:
-            return text;
-        case VbMode::Neural:
-#ifdef HOLOS_WITH_VERBALIZER
-            if (g_neural) return g_neural->verbalize(text);
-#endif
-            return holos::verbalize(text); // fallback: rule
-        case VbMode::Rule:
-        default:
-            return holos::verbalize(text);
-    }
-}
-
-// Тиша між частинами синтезу (сек): гарантована пауза між реченнями навіть
-// там, де модель сама не поставила паузу (Issue #8: «злиття» речень).
-constexpr double kGapSec = 0.3;
-
-// Точка рекурсивного розриву частини, що перевищує max_frames (Issue #8).
-// Спочатку — межа речення (".!? " перед/після середини), щоб не ламати
-// пунктуацію; інакше — найближчий пробіл; інакше — середина рядка.
-// Повертає індекс пробілу для розриву; at_sentence — чи розрив на межі речення.
-size_t find_long_part_split(const std::string& s, bool* at_sentence = nullptr) {
-    auto set_flag = [&](bool v) { if (at_sentence) *at_sentence = v; };
-    auto sentence_space = [&](size_t i) {
-        return i > 0 && s[i] == ' ' &&
-               (s[i - 1] == '.' || s[i - 1] == '!' || s[i - 1] == '?');
-    };
-    const size_t mid = s.size() / 2;
-    for (size_t i = mid; i > 0; --i)
-        if (sentence_space(i)) { set_flag(true); return i; }
-    for (size_t i = mid + 1; i + 1 < s.size(); ++i)
-        if (sentence_space(i)) { set_flag(true); return i; }
-    set_flag(false);
-    size_t split = s.find_last_of(' ', mid);
-    if (split == std::string::npos || split == 0)
-        split = s.find_first_of(' ', mid);
-    if (split == std::string::npos || split == 0 || split + 1 >= s.size())
-        split = mid;
-    return split;
-}
-
-// Шлях до словника користувача (stress_user.txt) — заповнюється в Engine::load
-// і використовується API /api/stress-user. g_user_file_mtx серіалізує
-// читання/запис файлу між запитами (reload у StressDictionary має власний лок).
-std::string g_user_stress_path;
-std::mutex g_user_file_mtx;
-
 // Глобальний движок (завантажується один раз при старті).
-struct Engine {
-    std::unique_ptr<holos::Phonemizer> phonemizer;
-    holos::Voices voices;
-    holos::CharTokenizer tokenizer;
-    std::unique_ptr<holos::Synthesizer> synth;
-    std::unique_ptr<holos::VoiceEncoder> encoder; // клонування (може бути вимкнено)
-    std::unique_ptr<holos::CustomVoices> custom;  // speakers/*.npy (як hybrid)
-    std::mutex infer_mu; // серіалізуємо фонемізацію+синтез (як _INFER_LOCK)
-    std::mutex clone_mu; // серіалізуємо енролмент (пікові буфери енкодера)
-    std::vector<std::string> voice_names;
+holos::Pipeline g_engine;
 
-    void load(const std::string& trie, const std::string& vocab,
-              const std::string& voices_json, const std::string& onnx,
-              const std::string& accentor, const std::string& voice_encoder,
-              const std::string& speakers_dir, int threads,
-              holos::SynthesizerMode mode = holos::SynthesizerMode::Auto) {
-        phonemizer = std::make_unique<holos::Phonemizer>(trie, accentor);
-        g_user_stress_path = phonemizer->user_stress_path();
-        if (size_t n = phonemizer->user_stress_size(); n > 0)
-            LOG_INFO << "словник користувача: " << n << " слів (stress_user.txt)";
-        synth = std::make_unique<holos::Synthesizer>(onnx, threads, mode);
-        // Бандл holos-onnx несе власні голоси (voices.npz) і фонемний словник
-        // (vocab у маніфесті). Legacy voices.json/vocab.json з ним несумісні:
-        // ембеддінги з іншого voice-енкодера дають іншу вимову й темп.
-        if (synth->mode() == holos::SynthesizerMode::Bundle) {
-            std::map<std::string, std::vector<float>> presets;
-            if (auto names = synth->voice_names()) {
-                for (const auto& n : *names) {
-                    if (auto v = synth->voice(n)) presets[n] = **v;
-                }
-            }
-            if (!presets.empty()) {
-                voices = holos::Voices::from_map(std::move(presets));
-            } else {
-                voices = holos::Voices::load(voices_json);
-            }
-            if (auto v = synth->vocab(); v && !v->empty()) {
-                tokenizer = holos::CharTokenizer(*v);
-            } else {
-                tokenizer = holos::CharTokenizer::from_vocab_json(vocab);
-            }
-            LOG_INFO << "bundle voices: " << voices.size()
-                     << ", vocab size: " << tokenizer.vocab_size();
-        } else {
-            voices = holos::Voices::load(voices_json);
-            tokenizer = holos::CharTokenizer::from_vocab_json(vocab);
-        }
-        encoder = std::make_unique<holos::VoiceEncoder>(voice_encoder, threads);
-        custom = std::make_unique<holos::CustomVoices>(speakers_dir);
-        voice_names = voices.names();
-    }
+std::string apply_verbalize(VbMode m, const std::string& text) {
+    return g_engine.verbalize(m, text);
+}
 
-    bool cloning_ready() const {
-        return encoder && encoder->ready() && custom && custom->enabled();
-    }
-
-    // Мапінг voice-імені (пресет, кастомний голос або OpenAI-імʼя) -> дійсне імʼя.
-    // Порожній = невідомий.
-    std::string pick_voice(const std::string& name) const {
-        if (name.empty()) return voice_names.empty() ? "" : voice_names.front();
-        if (voices.has(name)) return name;
-        if (custom && custom->has(name)) return name;
-        for (int i = 0; i < 6; ++i) {
-            if (name == kOpenAIVoices[i])
-                return voice_names[size_t(i) % voice_names.size()];
-        }
-        return ""; // невідомий
-    }
-
-    // 256-float ембеддінг голосу (копія): пресет або кастомний.
-    std::vector<float> voice_embedding(const std::string& name) const {
-        if (voices.has(name)) return voices.get(name);
-        if (custom && custom->has(name)) return custom->get(name);
-        throw std::out_of_range("невідомий голос: " + name);
-    }
-
-    // Список: пресети (у порядку voices.json), потім кастомні (сортовані).
-    std::vector<std::string> all_voice_names() const {
-        std::vector<std::string> all = voice_names;
-        if (custom) {
-            for (auto& n : custom->names())
-                if (std::find(all.begin(), all.end(), n) == all.end())
-                    all.push_back(n);
-        }
-        return all;
-    }
-
-    // Внутрішній синтез однієї фонемної частини (без infer_mu, з рекурсивним розбиттям при перевищенні max_frames).
-    // Для HTTP-шляху використовуємо не-стрімінговий generate (простіше, надійніше на великих текстах).
-    // Стрімінг (generate_stream) залишаємо для WebSocket-шляху.
-    std::vector<float> synth_part_pcm_impl(const std::string& phonemes, const std::string& voice,
-                                           float speed) {
-        const auto v = voice_embedding(voice);
-        std::vector<float> audio;
-        try {
-            auto ids = tokenizer(phonemes);
-            audio = synth->generate(ids, v.data(), speed);
-        } catch (const std::runtime_error& e) {
-            std::string msg = e.what();
-            if (msg.find("predicted frames exceed max_frames") != std::string::npos
-                && phonemes.size() > 4) {
-                // Розриваємо на межі речення (щоб не ламати пунктуацію) і
-                // рекурсивно синтезуємо кожну частину; між реченнями — тиша.
-                bool at_sentence = false;
-                size_t split = find_long_part_split(phonemes, &at_sentence);
-                auto left = synth_part_pcm_impl(phonemes.substr(0, split), voice, speed);
-                auto right = synth_part_pcm_impl(phonemes.substr(split + 1), voice, speed);
-                audio.insert(audio.end(), left.begin(), left.end());
-                if (at_sentence)
-                    audio.insert(audio.end(),
-                                 static_cast<size_t>(kGapSec * holos::kSampleRate), 0.f);
-                audio.insert(audio.end(), right.begin(), right.end());
-            } else {
-                throw;
-            }
-        }
-        return audio;
-    }
-
-    std::vector<std::string> phonemize(const std::string& text, bool raw_stress) {
-        std::lock_guard<std::mutex> lk(infer_mu);
-        return phonemizer->phonemize(text, raw_stress);
-    }
-
-    // Повний синтез (глобальна пікова нормалізація) -> PCM16.
-    // vb_mode: розгорнути цифри/дати/час перед фонемізацією.
-    // tm/vtext_out: опційне інструментування та розгорнутий текст (metrics).
-    std::vector<int16_t> synthesize_pcm(const std::string& text, const std::string& voice,
-                                        float speed, bool raw_stress,
-                                        VbMode vb_mode = VbMode::Neural,
-                                        Timings* tm = nullptr,
-                                        std::string* vtext_out = nullptr) {
-        auto t_vb = Clock::now();
-        std::string t = apply_verbalize(vb_mode, text);
-        if (vtext_out) *vtext_out = t;
-        if (tm) tm->vb_ms = ms_since(t_vb);
-        const auto v = voice_embedding(voice); // копія: безпечно щодо lifetime/рескану
-        std::vector<float> audio;
-        {
-            std::lock_guard<std::mutex> lk(infer_mu);
-            auto t_phon = Clock::now();
-            auto parts = phonemizer->phonemize(t, raw_stress);
-            if (tm) { tm->phon_ms = ms_since(t_phon); tm->parts = (int)parts.size(); }
-            double ort = 0.0;
-            bool first_part = true;
-            for (const auto& p : parts) {
-                auto t_ort = Clock::now();
-                auto chunk = synth_part_pcm_impl(p, voice, speed);
-                ort += ms_since(t_ort);
-                // Тиша між реченнями (частинами) — пауза навіть тоді, коли
-                // модель не поставила її сама.
-                if (!first_part)
-                    audio.insert(audio.end(),
-                                 static_cast<size_t>(kGapSec * holos::kSampleRate), 0.f);
-                first_part = false;
-                audio.insert(audio.end(), chunk.begin(), chunk.end());
-            }
-            if (tm) tm->ort_ms = ort;
-        }
-        return holos::float_to_pcm16(audio);
-    }
-
-    // Сирі float-дані однієї фонемної частини (без пікової нормалізації:
-    // потрібна для стрімінгу з єдиним коефіцієнтом на весь потік).
-    std::vector<float> synth_part_audio(const std::string& phonemes, const std::string& voice,
-                                        float speed) {
-        std::lock_guard<std::mutex> lk(infer_mu);
-        return synth_part_pcm_impl(phonemes, voice, speed);
-    }
-};
-
-Engine g_engine;
+// Шлях до словника користувача (stress_user.txt) читається з Pipeline.
+// g_user_file_mtx серіалізує читання/запис файлу між запитами.
+std::mutex g_user_file_mtx;
 
 bool valid_speed(float s) { return s >= 0.25f && s <= 4.0f; }
 
@@ -754,14 +489,15 @@ std::string path_decode(std::string s) {
 // Викликати ПІД g_user_file_mtx (читання файлу).
 Json::Value stress_user_json() {
     Json::Value j;
-    j["path"] = g_user_stress_path;
+    const std::string path = g_engine.user_stress_path();
+    j["path"] = path;
     j["words"] = Json::arrayValue;
-    if (g_user_stress_path.empty()) {
+    if (path.empty()) {
         j["count"] = 0;
         j["error"] = "Шлях до словника користувача не задано";
         return j;
     }
-    auto recs = holos::StressDictionary::user_file_read(g_user_stress_path);
+    auto recs = holos::StressDictionary::user_file_read(path);
     for (auto& r : recs) {
         Json::Value w;
         w["raw"] = r.raw;
@@ -780,17 +516,17 @@ void handle_stress_user_add(const HttpRequestPtr& req,
     const auto& body = req->getJsonObject();
     if (!body) { callback(json_error(400, "очікується JSON-тіло")); return; }
     const std::string word = body->get("word", "").asString();
-    if (g_user_stress_path.empty()) {
+    if (g_engine.user_stress_path().empty()) {
         callback(json_error(503, "Шлях до словника користувача не задано (HOLOS_STRESS_USER)"));
         return;
     }
     std::lock_guard lk(g_user_file_mtx);
     std::string err;
-    if (!holos::StressDictionary::user_file_upsert(g_user_stress_path, word, &err)) {
+    if (!holos::StressDictionary::user_file_upsert(g_engine.user_stress_path(), word, &err)) {
         callback(json_error(400, err));
         return;
     }
-    if (g_engine.phonemizer) g_engine.phonemizer->reload_user_stress();
+    g_engine.reload_user_stress();
     LOG_INFO << "словник користувача: запис додано/оновлено ('" << word << "')";
     Json::Value resp = stress_user_json();
     resp["status"] = "ok";
@@ -802,17 +538,17 @@ void handle_stress_user_delete(const std::string& raw_word,
                                std::function<void(const HttpResponsePtr&)>&& callback) {
     const std::string word = trim(path_decode(raw_word));
     if (word.empty()) { callback(json_error(400, "очікується слово")); return; }
-    if (g_user_stress_path.empty()) {
+    if (g_engine.user_stress_path().empty()) {
         callback(json_error(503, "Шлях до словника користувача не задано (HOLOS_STRESS_USER)"));
         return;
     }
     std::lock_guard lk(g_user_file_mtx);
     std::string err;
-    if (!holos::StressDictionary::user_file_remove(g_user_stress_path, word, &err)) {
+    if (!holos::StressDictionary::user_file_remove(g_engine.user_stress_path(), word, &err)) {
         callback(json_error(404, err));
         return;
     }
-    if (g_engine.phonemizer) g_engine.phonemizer->reload_user_stress();
+    g_engine.reload_user_stress();
     LOG_INFO << "словник користувача: запис видалено ('" << word << "')";
     Json::Value resp = stress_user_json();
     resp["status"] = "ok";
@@ -844,122 +580,17 @@ std::string validate_synth_cfg(const Json::Value& j, size_t max_chars, std::stri
 // cancel: атомарний прапорець — перевірка перед кожною частиною (grain = 1 речення).
 // progress: (phase, current, total); phase: "verbalize"|"phonemize"|"synth" (current/total
 //   мають сенс лише для "synth"). *cancelled = true якщо зупинено через cancel/стоп-колбек.
-using ProgressFn = std::function<void(const std::string& phase, int current, int total)>;
+using ProgressFn = holos::ProgressFn;
 
 template <typename SendFn>
 double synth_stream_send(const std::string& text, const std::string& voice, float speed,
                          bool raw_stress, VbMode vb_mode, SendFn&& send_chunk,
                          Timings* tm = nullptr, std::atomic<bool>* cancel = nullptr,
                          const ProgressFn& progress = nullptr, bool* cancelled = nullptr) {
-    auto stopped = [&]() { return cancel && cancel->load(std::memory_order_relaxed); };
-    auto t0 = Clock::now();
-    if (progress) progress("verbalize", 0, 0);
-    std::string t = apply_verbalize(vb_mode, text);
-    if (tm) tm->vb_ms = ms_since(t0);
-    double duration = 0.0;
-    auto t_phon = Clock::now();
-    if (progress) progress("phonemize", 0, 0);
-    auto parts = g_engine.phonemize(t, raw_stress);
-    if (tm) { tm->phon_ms = ms_since(t_phon); tm->parts = (int)parts.size(); }
-    const int total = (int)parts.size();
-    double ort = 0.0;
-    bool first = true;
-    bool stopped_flag = false;
-    if (progress) progress("synth", 0, total);
-
-    const bool use_stream =
-        (g_engine.synth->mode() == holos::SynthesizerMode::Bundle)
-        && g_engine.synth->is_streaming_supported();
-    std::vector<int16_t> pcm;
-    std::vector<float> voice_emb;
-    if (use_stream) voice_emb = g_engine.voice_embedding(voice);
-
-    // Одна фонемна частина -> стрім PCM-чанків. Якщо передбачена тривалість
-    // перевищує max_frames, рекурсивно ділимо частину навпіл (Issue #8:
-    // GUI/десктоп синтезує саме через WS, тому обробка потрібна і тут).
-    std::function<bool(const std::string&, int)> stream_part =
-        [&](const std::string& phonemes, int depth) -> bool {
-        if (stopped()) return false;
-        try {
-            std::lock_guard<std::mutex> lk(g_engine.infer_mu);
-            auto ids = g_engine.tokenizer(phonemes);
-            return g_engine.synth->generate_stream(
-                ids, voice_emb.data(), speed, holos::StreamingConfig{},
-                [&](const std::vector<float>& chunk) -> bool {
-                    if (stopped()) return false;
-                    // Фіксований gain на весь потік: не нормалізуємо кожен
-                    // чанк окремо (інакше тихі хвости/останні часткові чанки
-                    // підсилюються до повної шкали — клацання, Issue #18).
-                    pcm = holos::float_to_pcm16_scaled(chunk, holos::kStreamPcmGain);
-                    duration += (double)pcm.size() / holos::kSampleRate;
-                    if (first) {
-                        if (tm) tm->ttfb_ms = ms_since(t0);
-                        first = false;
-                    }
-                    return send_chunk(pcm.data(), pcm.size());
-                });
-        } catch (const std::runtime_error& e) {
-            const std::string msg = e.what();
-            if (msg.find("predicted frames exceed max_frames") == std::string::npos
-                || phonemes.size() <= 4 || depth >= 24) {
-                throw;
-            }
-            // Розрив на межі речення (не ламаємо пунктуацію); між реченнями — тиша.
-            bool at_sentence = false;
-            size_t split = find_long_part_split(phonemes, &at_sentence);
-            if (!stream_part(phonemes.substr(0, split), depth + 1)) return false;
-            if (at_sentence) {
-                std::vector<int16_t> gap(static_cast<size_t>(kGapSec * holos::kSampleRate), 0);
-                duration += (double)gap.size() / holos::kSampleRate;
-                if (!send_chunk(gap.data(), gap.size())) return false;
-            }
-            return stream_part(phonemes.substr(split + 1), depth + 1);
-        }
-    };
-
-    auto fade_edges = [](std::vector<float>& a) {
-        constexpr size_t kFade = 120; // 5 мс при 24 кГц
-        const size_t n = std::min(kFade, a.size());
-        for (size_t i = 0; i < n; ++i) {
-            const float g = static_cast<float>(i + 1) / static_cast<float>(kFade);
-            a[i] *= g;
-            a[a.size() - 1 - i] *= g;
-        }
-    };
-
-    for (int i = 0; i < total; ++i) {
-        if (stopped()) { stopped_flag = true; break; }
-        // Тиша між реченнями (частинами) після першої відправленої частини.
-        if (!first) {
-            std::vector<int16_t> gap(static_cast<size_t>(kGapSec * holos::kSampleRate), 0);
-            duration += (double)gap.size() / holos::kSampleRate;
-            if (!send_chunk(gap.data(), gap.size())) { stopped_flag = true; break; }
-        }
-        auto t_ort = Clock::now();
-        if (use_stream) {
-            if (!stream_part(parts[i], 0)) { stopped_flag = true; break; }
-        } else {
-            // Той самий фіксований gain, що й для стрімінгу: не нормалізуємо
-            // кожне речення окремо (стрибки гучності між частинами).
-            auto raw_chunk = g_engine.synth_part_audio(parts[i], voice, speed);
-            fade_edges(raw_chunk);
-            pcm = holos::float_to_pcm16_scaled(raw_chunk, holos::kStreamPcmGain);
-            duration += (double)pcm.size() / holos::kSampleRate;
-            if (first) {
-                if (tm) tm->ttfb_ms = ms_since(t0);
-                first = false;
-            }
-            if (!send_chunk(pcm.data(), pcm.size())) {
-                stopped_flag = true;
-                break;
-            }
-        }
-        ort += ms_since(t_ort);
-        if (progress) progress("synth", i + 1, total);
-    }
-    if (tm) { tm->ort_ms = ort; tm->total_ms = ms_since(t0); }
-    if (cancelled) *cancelled = stopped_flag;
-    return duration;
+    return g_engine.synthesize_stream(
+        text, voice, speed, raw_stress, vb_mode,
+        [&](const int16_t* pcm, size_t n) { return send_chunk(pcm, n); },
+        tm, cancel, progress, cancelled);
 }
 
 // /v1/audio/speech — OpenAI-сумісний Audio Speech API.
@@ -1147,151 +778,64 @@ void handle_synthesize_dialogue(const HttpRequestPtr& req,
         return;
     }
 
-    std::vector<std::vector<int16_t>> all_pcm;
-    std::vector<size_t> offsets;               // початок сегмента у семплах
-    Json::Value seg_results(Json::arrayValue);
-    Timings tm_total;
-    size_t total_chars = 0;
-    size_t cursor = 0;                         // кінець останньої репліки
-
-    // Спершу валідуємо всі репліки разом (сумарний ліміт, голоси, швидкості,
-    // оффсети), і лише потім синтезуємо: інакше перевищення сумарного ліміту
-    // в останньому сегменті виявлялося б після дорогого синтезу попередніх.
-    struct SegReq {
-        std::string text;
-        std::string voice;
-        float speed = 1.0f;
-        bool raw_stress = false;
-        VbMode vb_mode = VbMode::Neural;
-        bool has_offset = false;
-        double offset_ms = 0.0;
-    };
-    std::vector<SegReq> reqs(segs.size());
-    // Перший прохід: порожні тексти + сумарний ліміт (без голосу — щоб
-    // перевищення ліміту не маскувалося помилкою голосу).
+    std::vector<holos::DialogueSegment> reqs;
+    reqs.reserve(segs.size());
     for (int i = 0; i < (int)segs.size(); ++i) {
         const Json::Value& s = segs[i];
-        SegReq& r = reqs[i];
-        r.text = trim(s.get("text", "").asString());
-        if (r.text.empty()) {
-            callback(json_error(400, "segment " + std::to_string(i) + ": text is empty"));
-            return;
-        }
-        std::string terr;
-        if (!holos::text_limits::validate_dialogue_total(
-                r.text, total_chars, g_max_nonstream_chars, terr)) {
-            callback(json_error(400, terr));
-            return;
-        }
-    }
-    // Другий прохід: швидкість, голос, оффсет.
-    for (int i = 0; i < (int)segs.size(); ++i) {
-        const Json::Value& s = segs[i];
-        SegReq& r = reqs[i];
-        const std::string voice_name = s.get("voice", "").asString();
-        r.speed = (float)s.get("speed", 1.0).asDouble();
-        r.raw_stress = s.get("raw_stress", false).asBool();
-        r.vb_mode = parse_vb_mode(s);
-        if (!valid_speed(r.speed)) {
-            callback(json_error(400, "segment " + std::to_string(i) +
-                                         ": speed мусить бути в діапазоні 0.25-4.0"));
-            return;
-        }
-        r.voice = g_engine.pick_voice(voice_name);
-        if (r.voice.empty()) {
-            callback(json_error(400, "segment " + std::to_string(i) +
-                                         ": Невідомий голос: " + voice_name));
-            return;
-        }
+        holos::DialogueSegment d;
+        d.text = s.get("text", "").asString();
+        d.voice = s.get("voice", "").asString();
+        d.speed = (float)s.get("speed", 1.0).asDouble();
+        d.raw_stress = s.get("raw_stress", false).asBool();
+        d.vb_mode = parse_vb_mode(s);
         if (s.isMember("start_offset_ms") && !s["start_offset_ms"].isNull()) {
             const auto& off = s["start_offset_ms"];
-            if (!off.isNumeric() || !(off.asDouble() >= 0.0) ||
-                off.asDouble() > 600000.0) {
+            if (!off.isNumeric() || !(off.asDouble() >= 0.0) || off.asDouble() > 600000.0) {
                 callback(json_error(400, "segment " + std::to_string(i) +
                                              ": start_offset_ms мусить бути 0-600000"));
                 return;
             }
-            r.has_offset = true;
-            r.offset_ms = off.asDouble();
+            d.has_offset = true;
+            d.offset_ms = off.asDouble();
         }
+        reqs.push_back(std::move(d));
     }
 
     try {
-    for (int i = 0; i < (int)reqs.size(); ++i) {
-        const SegReq& r = reqs[i];
-        // start_offset_ms: абсолютний початок репліки (поліфонія). Без нього —
-        // репліка йде послідовно за попередньою.
-        size_t start = cursor;
-        if (r.has_offset) {
-            start = (size_t)std::llround(r.offset_ms * (double)holos::kSampleRate / 1000.0);
+        auto result = g_engine.synthesize_dialogue(reqs, g_max_nonstream_chars);
+        Json::Value seg_results(Json::arrayValue);
+        for (const auto& sr : result.segments) {
+            Json::Value r;
+            r["index"] = sr.index;
+            r["voice"] = sr.voice;
+            r["speed"] = sr.speed;
+            r["text"] = sr.text;
+            r["verbalized_text"] = sr.verbalized_text;
+            r["duration_sec"] = sr.duration_sec;
+            r["start_offset_ms"] = sr.start_offset_ms;
+            r["raw_stress"] = sr.raw_stress;
+            r["auto_verbalize"] = holos::vb_mode_name(sr.vb_mode);
+            seg_results.append(r);
         }
+        const double duration_sec = (double)result.pcm.size() / (double)holos::kSampleRate;
+        auto bytes = holos::wav_bytes(result.pcm, holos::kSampleRate);
+        std::string b64 = drogon::utils::base64Encode(
+            reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
 
-        std::string vtext;
-        Timings tm;
-        std::vector<int16_t> pcm = g_engine.synthesize_pcm(
-            r.text, r.voice, r.speed, r.raw_stress, r.vb_mode, &tm, &vtext);
-        if (pcm.empty()) {
-            callback(json_error(500, "segment " + std::to_string(i) +
-                                         ": синтез повернув порожній аудіопотік"));
-            return;
-        }
-        cursor = std::max(cursor, start + pcm.size());
-        offsets.push_back(start);
-        all_pcm.push_back(std::move(pcm));
-
-        tm_total.vb_ms += tm.vb_ms;
-        tm_total.phon_ms += tm.phon_ms;
-        tm_total.ort_ms += tm.ort_ms;
-        tm_total.parts += tm.parts;
-
-        Json::Value sr;
-        sr["index"] = i;
-        sr["voice"] = r.voice;
-        sr["speed"] = r.speed;
-        sr["text"] = r.text;
-        sr["verbalized_text"] = vtext;
-        sr["duration_sec"] = (double)all_pcm.back().size() / (double)holos::kSampleRate;
-        sr["start_offset_ms"] = (double)start * 1000.0 / (double)holos::kSampleRate;
-        sr["raw_stress"] = r.raw_stress;
-        sr["auto_verbalize"] =
-            (r.vb_mode == VbMode::Neural ? "neural" : (r.vb_mode == VbMode::Rule ? "rule" : "off"));
-        seg_results.append(sr);
-    }
+        Json::Value resp;
+        resp["format"] = format;
+        resp["sample_rate"] = holos::kSampleRate;
+        resp["duration_sec"] = duration_sec;
+        resp["audio_base64"] = b64;
+        resp["segments"] = seg_results;
+        if (g_metrics) resp["timings"] = timings_json(result.timings);
+        log_metrics("/api/synthesize_dialogue", VbMode::Neural, result.timings, duration_sec);
+        callback(HttpResponse::newHttpJsonResponse(resp));
+    } catch (const holos::PipelineError& e) {
+        callback(json_error(e.status(), e.what()));
     } catch (const std::exception& e) {
         callback(json_error(500, e.what()));
-        return;
     }
-
-    // Змішування з урахуванням оффсетів (перекриття = поліфонія).
-    std::vector<int32_t> mix(cursor, 0);
-    for (size_t k = 0; k < all_pcm.size(); ++k) {
-        const auto& pcm = all_pcm[k];
-        const size_t off = offsets[k];
-        for (size_t n = 0; n < pcm.size(); ++n) mix[off + n] += (int32_t)pcm[n];
-    }
-    int32_t peak = 0;
-    for (int32_t v : mix) peak = std::max(peak, std::abs(v));
-    const double gain = (peak > 32767) ? 32767.0 / (double)peak : 1.0;
-    std::vector<int16_t> concat_pcm(mix.size());
-    for (size_t n = 0; n < mix.size(); ++n)
-        concat_pcm[n] = (int16_t)std::llround((double)mix[n] * gain);
-
-    auto bytes = holos::wav_bytes(concat_pcm, holos::kSampleRate);
-    std::string b64 = drogon::utils::base64Encode(
-        reinterpret_cast<const unsigned char*>(bytes.data()), bytes.size());
-
-    Json::Value resp;
-    resp["format"] = format;
-    resp["sample_rate"] = holos::kSampleRate;
-    resp["duration_sec"] = (double)concat_pcm.size() / (double)holos::kSampleRate;
-    resp["audio_base64"] = b64;
-    resp["segments"] = seg_results;
-    if (g_metrics) {
-        tm_total.total_ms = tm_total.vb_ms + tm_total.phon_ms + tm_total.ort_ms;
-        resp["timings"] = timings_json(tm_total);
-    }
-    log_metrics("/api/synthesize_dialogue", VbMode::Neural, tm_total, resp["duration_sec"].asDouble());
-    callback(HttpResponse::newHttpJsonResponse(resp));
 }
 
 // /api/voices (POST) — зберегти клонований голос: {name, audio_base64(WAV)}.
@@ -1307,16 +851,6 @@ void handle_voices_save(const HttpRequestPtr& req,
     const Json::Value& j = *body;
 
     const std::string name = trim(j.get("name", "").asString());
-    if (name.empty()) { callback(json_error(400, "очікується name")); return; }
-    if (!holos::CustomVoices::valid_name(name)) {
-        callback(json_error(
-            400, "Некоректна назва голосу: 1-40 символів (літери/цифри/пробіл/або _-)"));
-        return;
-    }
-    if (g_engine.voices.has(name)) {
-        callback(json_error(400, "Назва збігається з пресетом: " + name));
-        return;
-    }
     const std::string b64 = j.get("audio_base64", "").asString();
     if (b64.empty()) {
         callback(json_error(400, "очікується audio_base64 (WAV)"));
@@ -1325,78 +859,37 @@ void handle_voices_save(const HttpRequestPtr& req,
     const std::string raw = drogon::utils::base64Decode(b64);
     if (raw.empty()) { callback(json_error(400, "некоректний base64")); return; }
 
-    // Один енролмент за раз: пікові буфери енкодера великі (attention 2400²),
-    // паралельні завантаження могли б вичерпати RAM контейнера.
-    std::lock_guard<std::mutex> clone_lk(g_engine.clone_mu);
-
-    std::vector<float> wave;
     try {
-        wave = holos::decode_wav_24k(raw.data(), raw.size());
-    } catch (const std::exception& e) {
-        callback(json_error(400, e.what()));
-        return;
-    }
-
-    Timings tm;
-    const auto t_enc = Clock::now();
-    std::vector<float> emb;
-    try {
-        emb = g_engine.encoder->encode(wave);
+        auto result = g_engine.clone_voice(name, raw.data(), raw.size());
+        Json::Value resp;
+        resp["status"] = "ok";
+        resp["voice"] = result.voice;
+        resp["overwritten"] = result.overwritten;
+        resp["sample_rate"] = holos::kSampleRate;
+        resp["duration_sec"] = result.duration_sec;
+        if (g_metrics) resp["timings"] = timings_json(result.timings);
+        callback(HttpResponse::newHttpJsonResponse(resp));
+    } catch (const holos::PipelineError& e) {
+        callback(json_error(e.status(), e.what()));
     } catch (const std::exception& e) {
         callback(json_error(500, e.what()));
-        return;
     }
-    tm.ort_ms = ms_since(t_enc);
-
-    const bool existed = g_engine.custom->has(name);
-    try {
-        g_engine.custom->save(name, emb);
-    } catch (const std::invalid_argument& e) {
-        callback(json_error(400, e.what()));
-        return;
-    } catch (const std::exception& e) {
-        callback(json_error(500, e.what()));
-        return;
-    }
-
-    Json::Value resp;
-    resp["status"] = "ok";
-    resp["voice"] = name;
-    resp["overwritten"] = existed;
-    resp["sample_rate"] = holos::kSampleRate;
-    resp["duration_sec"] = (double)wave.size() / holos::kSampleRate;
-    if (g_metrics) resp["timings"] = timings_json(tm);
-    callback(HttpResponse::newHttpJsonResponse(resp));
 }
 
 // /api/voices/{1} (DELETE) — видалити кастомний (клонований) голос.
 void handle_voices_delete(const std::string& raw_name,
                           std::function<void(const HttpResponsePtr&)>&& callback) {
-    if (!g_engine.custom || !g_engine.custom->enabled()) {
-        callback(json_error(503, "збереження голосів вимкнено"));
-        return;
-    }
-    const std::string name = trim(drogon::utils::urlDecode(raw_name));
-    if (name.empty()) { callback(json_error(400, "очікується назва голосу")); return; }
-    if (g_engine.voices.has(name)) {
-        callback(json_error(400, "пресет не можна видалити: " + name));
-        return;
-    }
-    bool removed = false;
     try {
-        removed = g_engine.custom->remove(name);
+        const std::string name = g_engine.delete_voice(trim(drogon::utils::urlDecode(raw_name)));
+        Json::Value resp;
+        resp["status"] = "ok";
+        resp["voice"] = name;
+        callback(HttpResponse::newHttpJsonResponse(resp));
+    } catch (const holos::PipelineError& e) {
+        callback(json_error(e.status(), e.what()));
     } catch (const std::exception& e) {
         callback(json_error(500, e.what()));
-        return;
     }
-    if (!removed) {
-        callback(json_error(404, "невідомий кастомний голос: " + name));
-        return;
-    }
-    Json::Value resp;
-    resp["status"] = "ok";
-    resp["voice"] = name;
-    callback(HttpResponse::newHttpJsonResponse(resp));
 }
 
 } // namespace
@@ -2797,14 +2290,15 @@ int main() {
     std::string vocab = env("HOLOS_VOCAB", models + "/vocab.json");
     std::string voices_json = env("HOLOS_VOICES", models + "/voices.json");
     const std::string model_format = env("HOLOS_MODEL_FORMAT", "auto");
-    const holos::SynthesizerMode synth_mode = parse_model_format(model_format);
-    std::string onnx = resolve_onnx(models, model_format);
+    const holos::SynthesizerMode synth_mode = holos::parse_model_format(model_format);
+    std::string onnx = holos::resolve_onnx(models, model_format);
     std::string accentor = env("HOLOS_ACCENTOR", models + "/accentor-lite.onnx");
     std::string voice_encoder = env("HOLOS_VOICE_ENCODER", models + "/voice_encoder.onnx");
     std::string speakers_dir = env("HOLOS_SPEAKERS_DIR", "/app/speakers");
+    std::string verbalizer_dir = env("HOLOS_VERBALIZER_DIR", "");
     int threads = env_int("HOLOS_THREADS", 0);
-    g_max_text_chars = env_chars_limit("HOLOS_MAX_TEXT_CHARS", 50000);
-    g_max_nonstream_chars = env_chars_limit("HOLOS_MAX_NONSTREAM_CHARS", 50000);
+    g_max_text_chars = holos::env_chars_limit("HOLOS_MAX_TEXT_CHARS", 50000);
+    g_max_nonstream_chars = holos::env_chars_limit("HOLOS_MAX_NONSTREAM_CHARS", 50000);
     g_export_dir = env("HOLOS_EXPORT_DIR", "/tmp/holos-exports");
     ensure_export_dir();
     cleanup_exports(true); // залишки минулого запуску (активних задач ще немає)
@@ -2818,31 +2312,37 @@ int main() {
              << " accentor=" << accentor;
     LOG_INFO << "model format: " << model_format
              << (synth_mode == holos::SynthesizerMode::Auto ? " (auto-detect)" : "");
-    g_engine.load(trie, vocab, voices_json, onnx, accentor, voice_encoder, speakers_dir,
-                  threads, synth_mode);
+    holos::PipelineConfig cfg;
+    cfg.models_dir = models;
+    cfg.trie = trie;
+    cfg.vocab = vocab;
+    cfg.voices_json = voices_json;
+    cfg.onnx = onnx;
+    cfg.accentor = accentor;
+    cfg.voice_encoder = voice_encoder;
+    cfg.speakers_dir = speakers_dir;
+    cfg.verbalizer_dir = verbalizer_dir;
+    cfg.model_format = model_format;
+    cfg.threads = threads;
+    cfg.max_text_chars = g_max_text_chars;
+    cfg.max_nonstream_chars = g_max_nonstream_chars;
+    g_engine.load(cfg);
     LOG_INFO << "models loaded; voices=" << g_engine.voice_names.size()
              << " vocab=" << g_engine.tokenizer.vocab_size();
     LOG_INFO << "cloning: " << (g_engine.cloning_ready() ? "ready" : "disabled")
              << " (encoder=" << voice_encoder << " speakers=" << speakers_dir << ")";
+    if (!verbalizer_dir.empty()) {
+        if (g_engine.neural_verbalizer_ready())
+            LOG_INFO << "neural verbalizer loaded: " << verbalizer_dir;
+        else
+            LOG_WARN << "neural verbalizer FAILED to load from " << verbalizer_dir
+                     << " (rule fallback)";
+    } else {
+        LOG_INFO << "HOLOS_VERBALIZER_DIR not set; rule-based verbalizer only";
+    }
     if (g_metrics)
         LOG_INFO << "[startup] engine loaded +"
                  << (long long)std::llround(ms_since(g_start)) << "ms";
-
-#ifdef HOLOS_WITH_VERBALIZER
-    {
-        std::string vb_dir = env("HOLOS_VERBALIZER_DIR", "");
-        if (!vb_dir.empty()) {
-            g_neural = holos::make_neural_verbalizer(vb_dir);
-            if (g_neural)
-                LOG_INFO << "neural verbalizer loaded: " << vb_dir;
-            else
-                LOG_WARN << "neural verbalizer FAILED to load from " << vb_dir
-                         << " (rule fallback)";
-        } else {
-            LOG_INFO << "HOLOS_VERBALIZER_DIR not set; rule-based verbalizer only";
-        }
-    }
-#endif
 
     if (g_metrics)
         LOG_INFO << "[startup] ready to listen +"
@@ -2857,6 +2357,8 @@ int main() {
                                std::max<size_t>(1024 * 1024,
                                                 g_max_text_chars * 6 + 65536))
             : 16 * 1024 * 1024;
+
+    const holos::mcp::Options mcp_opt{HOLOS_VERSION, g_max_nonstream_chars, g_max_text_chars};
 
     app()
         .setLogPath("./")
@@ -2889,7 +2391,7 @@ int main() {
                 j["status"] = "ok";
                 j["engine"] = "holos-tts-core-native";
                 j["version"] = HOLOS_VERSION;
-                j["provider"] = "CPUExecutionProvider";
+                j["provider"] = g_engine.provider();
                 j["threads"] = g_engine.synth->intra_threads();
                 // Стратегія автонаголосу: словник (stress.trie) спершу, для
                 // OOV/неоднозначних омонімів — нейро accentor; слова без
@@ -2911,11 +2413,7 @@ int main() {
                 } else {
                     j["model_format"] = "legacy";
                 }
-#ifdef HOLOS_WITH_VERBALIZER
-                j["verbalizer"] = g_neural ? "neural+rule" : "rule";
-#else
-                j["verbalizer"] = "rule";
-#endif
+                j["verbalizer"] = g_engine.verbalizer_summary();
                 cb(HttpResponse::newHttpJsonResponse(j));
             },
             {Get})
@@ -2925,8 +2423,7 @@ int main() {
                 j["voices"] = Json::arrayValue;
                 for (auto& n : g_engine.all_voice_names()) j["voices"].append(n);
                 j["custom"] = Json::arrayValue;
-                if (g_engine.custom)
-                    for (auto& n : g_engine.custom->names()) j["custom"].append(n);
+                for (auto& n : g_engine.custom_voice_names()) j["custom"].append(n);
                 j["cloning"] = g_engine.cloning_ready();
                 cb(HttpResponse::newHttpJsonResponse(j));
             },
@@ -2976,13 +2473,15 @@ int main() {
                 Json::Value resp;
                 resp["text"] = out;
                 resp["changed"] = (out != text);
-#ifdef HOLOS_WITH_VERBALIZER
-                resp["mode"] = (mode == VbMode::Rule || !g_neural) ? "rule" : "neural";
-#else
-                resp["mode"] = "rule";
-#endif
+                resp["mode"] = g_engine.verbalizer_response_mode(mode);
                 cb(HttpResponse::newHttpJsonResponse(resp));
             },
             {Post})
+        .registerHandler("/mcp",
+            [mcp_opt](const HttpRequestPtr& req,
+                      std::function<void(const HttpResponsePtr&)>&& cb) {
+                cb(holos::mcp::handle_http(req, g_engine, mcp_opt));
+            },
+            {Post, Get, Delete})
         .run();
 }

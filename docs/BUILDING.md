@@ -39,8 +39,9 @@ cmake -S . -B build -DHOLOS_TEST_VOICE_ENCODER=/path/to/voice_encoder.onnx
 ctest --test-dir build -R "voice_encoder|audio_io|custom_voices"
 ```
 
-Повний ctest — 81 тест (єдина відома невдача — upstream Drogon `CookieSameSite`,
-не повʼязана з проєктом).
+Повний ctest — 93 тести (включно з `test_cli_args`; golden-тести без моделей
+пропускаються; єдина відома невдача — upstream Drogon `CookieSameSite`, не
+повʼязана з проєктом).
 
 CI збирає конфіг `ORT=ON, SERVER=OFF`, проганяє тести без моделей. `docker.yml`
 збирає amd64+arm64, проганяє arm64-смоук і публікує маніфест лише з тегів `v*`
@@ -51,7 +52,9 @@ CI збирає конфіг `ORT=ON, SERVER=OFF`, проганяє тести �
 ```bash
 export HOLOS_MODELS_DIR=$PWD/models
 export HOLOS_VERBALIZER_DIR=$PWD/models/verbalizer/lilnormalizer-uk   # або "" для rule-only
-./build/server/holos-server   # :8004
+./build/server/holos-server   # :8004 (REST/WS/UI + /mcp)
+./build/holos-cli info        # автономний CLI (docs/CLI.md)
+./build/holos-mcp             # stdio-проксі до /mcp (docs/MCP.md)
 ```
 
 ## Docker

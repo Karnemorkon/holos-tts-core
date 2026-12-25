@@ -2,6 +2,7 @@
 # Дзеркалить REST/OpenAI/WS API Karnemorkon/HolosTTS-hybrid.
 add_executable(holos-server
   src/main.cpp
+  src/mcp.cpp
 )
 if(HOLOS_USE_SYSTEM_DROGON)
   target_link_libraries(holos-server PRIVATE holos_core Drogon::Drogon)

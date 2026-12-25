@@ -8,7 +8,7 @@
 Production-ready **Ukrainian text-to-speech** service in a single container:
 **C++20 + ONNX Runtime**, no Python and no PyTorch at runtime. REST API,
 OpenAI-compatible endpoint, WebSocket streaming and a built-in Web UI with **voice cloning**,
-**multi-speaker dialogue** and **English transliteration**. Current release: **0.9.0**.
+**multi-speaker dialogue** and **English transliteration**. Current release: **0.9.1**.
 
 > **Disclaimer:** independent community project, not an official product of the original
 > neural network author ([patriotyk](https://github.com/patriotyk)). Model weights are
@@ -29,6 +29,10 @@ OpenAI-compatible endpoint, WebSocket streaming and a built-in Web UI with **voi
 - **English transliteration**: dictionary + rule-based fallback for unknown words and
   contractions; English words and acronyms are pronounced in Ukrainian
 - **API parity** with [HolosTTS-hybrid](https://github.com/Karnemorkon/HolosTTS-hybrid)
+- **Native CLI** `holos-cli` (WAV/PCM synthesis, `--stream`, clone/delete voice, voices,
+  verbalize, phonemes, stress, info) — no server or Python required
+- **MCP server** `POST /mcp` (Streamable HTTP, JSON-RPC 2.0; 7 tools) and `holos-mcp`
+  stdio proxy for MCP clients
 - Multi-arch image: `linux/amd64`, `linux/arm64`; ~290 MB
 - ~0.6 GB RAM with `lilnormalizer-uk` neural verbalizer (~470 MB in `rule` mode;
   ~1.1 GB with legacy Gemma)
@@ -56,7 +60,7 @@ the model-downloader script, then use the published image instead of building:
 git clone https://github.com/Karnemorkon/holos-tts-core.git
 cd holos-tts-core
 # in docker-compose.yml replace the `build:` block with:
-#   image: morkon06/holostts-core:0.9.0
+#   image: morkon06/holostts-core:0.9.1
 docker compose up -d
 ```
 
@@ -65,7 +69,7 @@ Minimal compose (the full version with resource limits and healthcheck is in the
 ```yaml
 services:
   holos-core:
-    image: morkon06/holostts-core:0.9.0
+    image: morkon06/holostts-core:0.9.1
     container_name: holos-core
     ports:
       - "8004:8004"
@@ -105,7 +109,7 @@ subsequent starts skip existing files. Then open **http://localhost:8004/** and 
 
 ```bash
 curl http://localhost:8004/healthz
-# {"status":"ok","engine":"holos-tts-core-native","version":"0.9.0","cloning":true,...}
+# {"status":"ok","engine":"holos-tts-core-native","version":"0.9.1","cloning":true,...}
 ```
 
 ## Web UI and voice cloning
@@ -158,6 +162,12 @@ curl -X POST http://localhost:8004/v1/audio/speech \
 `response_format`: `wav` or `pcm`; `stream: true` enables chunked transfer.
 WebSocket: `/api/ws/synthesize` (PCM16 chunks). No authentication.
 
+MCP endpoint: `POST /mcp` (stateless Streamable HTTP, JSON-RPC 2.0) with tools
+`synthesize`, `synthesize_dialogue`, `list_voices`, `clone_voice`, `delete_voice`,
+`verbalize`, `info`. For stdio MCP clients use `holos-mcp` (in `PATH` in the image)
+with `HOLOS_MCP_URL` (default `http://127.0.0.1:8004/mcp`). The image also ships
+`holos-cli` for `docker compose exec holos-core holos-cli info`.
+
 ## Configuration
 
 | Variable | Default | Description |
@@ -180,7 +190,7 @@ WebSocket: `/api/ws/synthesize` (PCM16 chunks). No authentication.
 ## Image tags
 
 - `latest` — latest release
-- `0.9.0` — pinned release
+- `0.9.1` — pinned release
 - Published only from `v*` tags; there are no `sha-*` tags.
 - Both tags are multi-arch manifests (`linux/amd64` + `linux/arm64`); the ARM64 image
   passes a runtime smoke test (healthz, synthesis, clone) before publication.
@@ -192,7 +202,9 @@ WebSocket: `/api/ws/synthesize` (PCM16 chunks). No authentication.
   [Configuration](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/CONFIGURATION.md) ·
   [Models](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/MODELS.md) ·
   [Migration 0.8.9](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/MIGRATION.md) ·
-  [Release 0.9.0](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/RELEASE-0.9.0.md) ·
+  [Release 0.9.1](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/RELEASE-0.9.1.md) ·
+  [CLI](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/CLI.md) ·
+  [MCP](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/MCP.md) ·
   [Benchmarks](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/BENCHMARKS.md) ·
   [Portable builds](https://github.com/Karnemorkon/holos-tts-core/blob/main/docs/PORTABLE.md)
 - Releases: https://github.com/Karnemorkon/holos-tts-core/releases

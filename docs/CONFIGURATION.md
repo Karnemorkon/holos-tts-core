@@ -13,10 +13,11 @@
 | `HOLOS_ACCENTOR` | `$MODELS/accentor-lite.onnx` | нейро-фолбек наголосу |
 | `HOLOS_STRESS_USER` | `$MODELS/stress_user.txt` | словник наголосів користувача (опційний; записи мають перевагу над `stress.trie`) |
 | `HOLOS_VOICE_ENCODER` | `$MODELS/voice_encoder.onnx` | енкодер для клонування (немає файлу → клонування вимкнено) |
-| `HOLOS_SPEAKERS_DIR` | `/app/speakers` | каталог клонованих голосів (`*.npy`) |
-| `HOLOS_VERBALIZER_DIR` | `""` (rule-only) | neural verbalizer; порожній = rule |
-| `HOLOS_PORT` | `8004` | HTTP-порт |
+| `HOLOS_SPEAKERS_DIR` | `/app/speakers` (сервер); `speakers/` поруч із моделями (CLI) | каталог клонованих голосів (`*.npy`) |
+| `HOLOS_VERBALIZER_DIR` | `""` (rule-only) у сервері; автопошук у CLI | neural verbalizer; порожній = rule-only |
+| `HOLOS_PORT` | `8004` | HTTP-порт (REST/WS/UI і MCP `/mcp`) |
 | `HOLOS_HOST` | `0.0.0.0` (сервер); `127.0.0.1` у портативних | інтерфейс; `0.0.0.0` відкриває для LAN |
+| `HOLOS_MCP_URL` | `http://127.0.0.1:8004/mcp` | адреса `/mcp` для stdio-проксі `holos-mcp` (`--url` перевизначає) |
 | `HOLOS_THREADS` | авто | потоки ONNX Runtime (0 = авто: 80% доступних ядер, з урахуванням cgroup-квоти) |
 | `HOLOS_METRICS` | `0` | `1` = `[metrics]` логи + `timings` у відповідях (для бенчів) |
 | `HOLOS_MAX_TEXT_CHARS` | `50000` | макс. текст (Unicode code points) для стрімінгових шляхів: WS (одиночний текст і діалог), `/v1/audio/speech` з `stream: true`; `0` = без ліміту |
@@ -30,7 +31,10 @@
   файлів немає, сервер пише warning і переходить у `rule`-режим. Legacy Gemma
   (`verbalizer/gemma-int8`, довантажується `--with-gemma`) можна увімкнути, явно
   задавши `HOLOS_VERBALIZER_DIR=/app/models/verbalizer/gemma-int8`.
-- У **нативному бінарнику** без `HOLOS_VERBALIZER_DIR` типово вмикається rule-only.
+- У **нативному сервері** без `HOLOS_VERBALIZER_DIR` типово вмикається rule-only.
+  **`holos-cli`** без цієї змінної сам шукає `$MODELS/verbalizer/lilnormalizer-uk`,
+  далі `$MODELS/verbalizer/gemma-int8`; явно порожній `HOLOS_VERBALIZER_DIR=""`
+  вимикає neural і для CLI (див. [CLI.md](CLI.md)).
 - `HOLOS_THREADS=0` враховує cgroup-квоту контейнера; для 16-ядерного хоста це ~12–13
   потоків (80%). Для малих VPS задайте значення явно.
 - `HOLOS_METRICS=1` додає таймінги до відповідей; не вмикайте на постійній основі.
@@ -86,7 +90,7 @@ $env:HOLOS_EXPORT_DIR = "$env:LOCALAPPDATA\holos-tts\exports"
 HOLOS_MAX_TEXT_CHARS=200000 \
 HOLOS_MAX_NONSTREAM_CHARS=200000 \
 HOLOS_EXPORT_DIR="$HOME/.local/share/holos-tts-core/exports" \
-./holos-tts-core-0.9.0-x86_64.AppImage
+./holos-tts-core-0.9.1-x86_64.AppImage
 ```
 
 Постійно для запуску з меню/ярлика — `~/.config/environment.d/90-holos.conf`
@@ -105,7 +109,7 @@ HOLOS_EXPORT_DIR=/home/ВАШ_КОРИСТУВАЧ/.local/share/holos-tts-core/e
 export HOLOS_MAX_TEXT_CHARS=200000
 export HOLOS_MAX_NONSTREAM_CHARS=200000
 export HOLOS_EXPORT_DIR="$HOME/.local/share/holos-tts-core/exports"
-exec "$HOME/Applications/holos-tts-core-0.9.0-x86_64.AppImage" "$@"
+exec "$HOME/Applications/holos-tts-core-0.9.1-x86_64.AppImage" "$@"
 ```
 
 Логи AppImage — `~/.local/share/holos-tts-core/logs/sidecar.log` (або під
@@ -118,7 +122,7 @@ exec "$HOME/Applications/holos-tts-core-0.9.0-x86_64.AppImage" "$@"
 | Тег | Архітектури | Для чого |
 |---|---|---|
 | `latest` | linux/amd64 + linux/arm64 | останній реліз; оновлюється лише з тегів `v*` |
-| `vX.Y.Z` (напр. `0.9.0`) | linux/amd64 + linux/arm64 | пін релізу |
+| `vX.Y.Z` (напр. `0.9.1`) | linux/amd64 + linux/arm64 | пін релізу |
 
 `sha-*`-тегів немає: Docker Hub публікується лише з тегів `v*`. ARM64 збирається нативно
 (`ubuntu-24.04-arm`, без QEMU) і проходить runtime-смоук (healthz + синтез + клон)
@@ -133,7 +137,7 @@ exec "$HOME/Applications/holos-tts-core-0.9.0-x86_64.AppImage" "$@"
 ```yaml
 services:
   holos-core:
-    image: morkon06/holostts-core:0.9.0
+    image: morkon06/holostts-core:0.9.1
     container_name: holos-core
     ports:
       - "8004:8004"
@@ -216,9 +220,22 @@ python3 scripts/download_models.py --out models
 - `holos_core_models` — моделі, read-only для сервера.
 - `holos_core_speakers` — клоновані голоси (`speakers/*.npy`), writable.
 
+## CLI та MCP
+
+- `holos-cli` (Docker `PATH`, Linux `tar.gz`, Windows `ZIP`, збірка з джерела) читає
+  ті самі змінні `HOLOS_*`; `--models-dir`, `--speakers-dir`, `--threads`,
+  `--verbalizer-dir` перевизначають відповідні значення. Докладно — [CLI.md](CLI.md).
+- MCP працює на тому самому порту й без окремої автентифікації:
+  `POST http://<host>:<HOLOS_PORT>/mcp` (stateless Streamable HTTP, JSON-RPC 2.0).
+  `holos-mcp` — stdio-проксі для MCP-клієнтів; читає `HOLOS_MCP_URL` (типово
+  `http://127.0.0.1:8004/mcp`). Докладно — [MCP.md](MCP.md).
+- У Docker CLI доступний як `docker compose exec holos-core holos-cli info`, а
+  stdio-проксі — `docker compose exec -i holos-core holos-mcp`.
+
 ## Безпека
 
 Автентифікації немає. Не відкривайте `8004` у публічну мережу напряму: використовуйте
 reverse proxy з TLS/basic auth або прив’яжіть порт до `127.0.0.1`
-(`- "127.0.0.1:8004:8004"`). Для LAN-доступу в портативних збірках —
+(`- "127.0.0.1:8004:8004"`). Те саме стосується `POST /mcp`: інструменти MCP можуть
+створювати й видаляти клоновані голоси. Для LAN-доступу в портативних збірках —
 `HOLOS_HOST=0.0.0.0` (теж без автентифікації).

@@ -4,6 +4,10 @@
 публічну мережу без reverse proxy. Тіло запитів і відповідей — JSON (`Content-Type:
 application/json`), якщо не вказано інше.
 
+Крім REST/WS, сервер надає **MCP-ендпоінт** `POST /mcp` (stateless Streamable HTTP,
+JSON-RPC 2.0, 7 інструментів) — див. [MCP.md](MCP.md); для stdio-клієнтів є проксі
+`holos-mcp`. Консольний інтерфейс — [CLI.md](CLI.md).
+
 Вбудований каталог — **17 CC0-голосів** з описовими українськими назвами. Точний
 список завжди доступний у `GET /api/voices`; назви чутливі до регістру, пробілів і
 розділювача `·`. Старі `Speaker_*` більше не працюють — див.
@@ -70,10 +74,13 @@ curl -s -X POST http://localhost:8004/api/synthesize_dialogue \
 curl -s http://localhost:8004/api/verbalize \
   -H 'Content-Type: application/json' \
   -d '{"text":"22.08.2025 о 15:30, 250 грн"}'
-# {"text":"двадцять другого серпня дві тисячі двадцять пʼятого року о пʼятнадцятій тридцять, ціна двісті пʼятдесят гривень..."}
+# {"text":"двадцять другого серпня дві тисячі двадцять пʼятого року о пʼятнадцятій тридцять, ціна двісті пʼятдесят гривень...","changed":true,"mode":"neural"}
 ```
 
-`mode`: `neural` (типово) або `rule`.
+`mode`: `neural` (типово), `rule`, `off` (legacy `true`/`false` також приймаються).
+Відповідь: `{text, changed, mode}`; `mode` — фактичний режим (`off` повертає текст без
+змін, `rule` — якщо neural-модель недоступна). На відміну від REST, MCP-інструмент
+`verbalize` строго валідує `mode` (див. [MCP.md](MCP.md)).
 
 ## `GET /api/voices`, `GET /healthz`
 
@@ -238,4 +245,5 @@ curl -s -X DELETE http://localhost:8004/api/stress-user/%D0%BA%D0%B0%2B%D0%B2%D0
 | `500` | помилка синтезу/моделі — деталі в логах контейнера |
 | `503` | збереження голосів/словника вимкнено (немає `voice_encoder.onnx` / `HOLOS_STRESS_USER`) |
 
-Див. також [конфігурацію](CONFIGURATION.md) і [бенчмарки](BENCHMARKS.md).
+Див. також [конфігурацію](CONFIGURATION.md), [CLI](CLI.md), [MCP](MCP.md) і
+[бенчмарки](BENCHMARKS.md).

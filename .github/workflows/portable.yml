@@ -91,9 +91,12 @@ jobs:
             ./holos-tts.sh > /tmp/portable.log 2>&1 &
           echo $! > /tmp/portable.pid
           trap 'kill "$(cat /tmp/portable.pid)" 2>/dev/null || true' EXIT
-          python3 "$GITHUB_WORKSPACE/scripts/smoke_api.py" http://127.0.0.1:8004 "$VERSION"
+          HOLOS_MCP_BIN="$PWD/bin/holos-mcp" \
+            python3 "$GITHUB_WORKSPACE/scripts/smoke_api.py" http://127.0.0.1:8004 "$VERSION"
           kill "$(cat /tmp/portable.pid)" 2>/dev/null || true
           trap - EXIT
+          python3 "$GITHUB_WORKSPACE/scripts/smoke_cli.py" \
+            "$PWD/bin/holos-cli" "$GITHUB_WORKSPACE/.model-cache"
           echo "version=$VERSION" >> "$GITHUB_ENV"
 
       - name: Tar bundle
@@ -461,9 +464,12 @@ jobs:
             Start-Sleep 1
           }
           $env:SMOKE_READY_TIMEOUT = "900"
+          $env:HOLOS_MCP_BIN = "$bundle\bin\holos-mcp.exe"
           try {
             python scripts/smoke_api.py http://127.0.0.1:8004 $version
             if ($LASTEXITCODE -ne 0) { throw "smoke failed ($LASTEXITCODE)" }
+            python scripts/smoke_cli.py "$bundle\bin\holos-cli.exe" $env:HOLOS_MODELS_DIR
+            if ($LASTEXITCODE -ne 0) { throw "cli smoke failed ($LASTEXITCODE)" }
           } catch {
             Get-Content "$env:RUNNER_TEMP\holos.out", "$env:RUNNER_TEMP\holos.err" -Tail 80
             throw

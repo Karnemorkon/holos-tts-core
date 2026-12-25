@@ -185,6 +185,10 @@ case "${1:-}" in
         shift
         exec "$APPDIR/usr/bin/holos-cli" "$@"
         ;;
+    --mcp)
+        shift
+        exec "$APPDIR/usr/bin/holos-mcp" "$@"
+        ;;
     --version)
         exec "$APPDIR/usr/bin/holos-cli" version
         ;;
@@ -199,6 +203,7 @@ HolosTTS AppImage
 Запуск:                 $SELF
   (подвійний клік)      відкриває вікно терміналу з логами
   --cli ...             CLI (holos-cli)
+  --mcp ...             stdio-проксі MCP до запущеного сервера (holos-mcp)
   --version             версія
   --stop                зупинити запущений сервер
   --help                ця довідка

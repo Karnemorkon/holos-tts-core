@@ -1,4 +1,22 @@
-# M0: мінімальні тести. Golden-тести PCM (порівняння з Python) — M1.
+# CLI: unit-тести парсера аргументів + базові smoke-перевірки (без моделей).
+add_executable(test_cli_args test_cli_args.cpp ${CMAKE_SOURCE_DIR}/src/cli/cli_args.cpp)
+target_include_directories(test_cli_args PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME cli_args COMMAND test_cli_args)
+
+if(TARGET holos-cli)
+  add_test(NAME cli_version COMMAND holos-cli version)
+  add_test(NAME cli_help COMMAND holos-cli --help)
+  add_test(NAME cli_synth_help COMMAND holos-cli synth --help)
+  add_test(NAME cli_verbalize_rule COMMAND holos-cli verbalize --mode rule "Привіт 123")
+  add_test(NAME cli_bad_option COMMAND holos-cli synth --bogus)
+  set_tests_properties(cli_bad_option PROPERTIES WILL_FAIL TRUE)
+  add_test(NAME cli_bad_speed COMMAND holos-cli synth --speed 9 "Привіт")
+  set_tests_properties(cli_bad_speed PROPERTIES WILL_FAIL TRUE)
+  add_test(NAME cli_bad_chunk_without_stream COMMAND holos-cli synth --chunk-frames 10 "Привіт")
+  set_tests_properties(cli_bad_chunk_without_stream PROPERTIES WILL_FAIL TRUE)
+endif()
+
+  # M0: мінімальні тести. Golden-тести PCM (порівняння з Python) — M1.
 if(TARGET holos_core)
   add_executable(test_text_limits test_text_limits.cpp)
   target_include_directories(test_text_limits PRIVATE ${CMAKE_SOURCE_DIR}/src)

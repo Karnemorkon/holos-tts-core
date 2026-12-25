@@ -167,12 +167,13 @@ struct Synthesizer::Impl {
     std::unique_ptr<BundleSynthesizer> bundle;
     
     Impl(const std::string& path, int threads, SynthesizerMode requested)
-        : mode(detect_mode(path, requested)) {
+        : mode(detect_mode(path, requested)),
+          intra(threads > 0 ? threads : default_onnx_threads()) {
         
         if (mode == SynthesizerMode::Bundle) {
-            bundle = std::make_unique<BundleSynthesizer>(path, threads);
+            bundle = std::make_unique<BundleSynthesizer>(path, intra);
         } else {
-            legacy = std::make_unique<LegacyImpl>(path, threads);
+            legacy = std::make_unique<LegacyImpl>(path, intra);
         }
     }
 };
@@ -235,6 +236,11 @@ std::optional<std::vector<std::string>> Synthesizer::vocab() const {
 bool Synthesizer::is_streaming_supported() const {
     if (impl_->mode == SynthesizerMode::Bundle) return impl_->bundle->is_streaming_supported();
     return false;
+}
+
+std::optional<size_t> Synthesizer::stream_chunk_frames() const {
+    if (impl_->mode == SynthesizerMode::Bundle) return impl_->bundle->stream_chunk_frames();
+    return std::nullopt;
 }
 
 } // namespace holos

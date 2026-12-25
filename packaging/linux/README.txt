@@ -21,6 +21,10 @@ HolosTTS core — портативна збірка (Linux x64, без Docker)
   speakers/  клоновані голоси (*.npy)
 
 CLI: bin/holos-cli
+     Приклади: bin/holos-cli --help, bin/holos-cli info
+MCP: сервер має ендпоінт http://127.0.0.1:8004/mcp (Streamable HTTP, JSON-RPC 2.0).
+     stdio-проксі для MCP-клієнтів: bin/holos-mcp (HOLOS_MCP_URL, типово
+     http://127.0.0.1:8004/mcp). Деталі — docs/CLI.md, docs/MCP.md у репозиторії.
 Логи: stdout/stderr; зупинка — Ctrl+C.
 
 Не клонуйте чужі голоси без згоди. Проєкт не афілійований з автором моделі.

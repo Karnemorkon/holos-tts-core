@@ -35,6 +35,9 @@ public:
     std::vector<float> synthesize(const std::vector<int64_t>& phoneme_ids,
                                    const float* voice256, float speed = 1.0f) const;
     
+    // Максимальний розмір чанка (frames) з маніфесту; nullopt без стрімінгу.
+    std::optional<size_t> stream_chunk_frames() const;
+
     bool synthesize_stream(const std::vector<int64_t>& phoneme_ids,
                            const float* voice256, float speed,
                            const StreamingConfig& cfg,

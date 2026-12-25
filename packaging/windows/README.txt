@@ -21,6 +21,10 @@ Data:
   speakers\  cloned voices (*.npy)
 
 CLI: bin\holos-cli.exe
+     Examples: bin\holos-cli.exe --help, bin\holos-cli.exe info
+MCP: the server exposes http://127.0.0.1:8004/mcp (Streamable HTTP, JSON-RPC 2.0).
+     stdio proxy for MCP clients: bin\holos-mcp.exe (HOLOS_MCP_URL, default
+     http://127.0.0.1:8004/mcp). See docs/CLI.md and docs/MCP.md in the repo.
 Logs: console window; stop with Ctrl+C.
 
 Do not clone voices without consent. Not affiliated with the model author.

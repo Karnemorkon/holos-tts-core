@@ -51,6 +51,9 @@ public:
     std::optional<const std::vector<float>*> voice(const std::string& name) const;
     std::optional<std::vector<std::string>> vocab() const;
     bool is_streaming_supported() const;
+    // Максимальний chunk_frames з маніфесту стрімінгу (nullopt, якщо
+    // модель не bundle або не має streaming-секції).
+    std::optional<size_t> stream_chunk_frames() const;
 
     int intra_threads() const;
 

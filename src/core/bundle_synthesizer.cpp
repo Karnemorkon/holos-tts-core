@@ -538,5 +538,10 @@ bool BundleSynthesizer::synthesize_stream(const std::vector<int64_t>& phoneme_id
     return impl_->decode_streaming(encoded, cfg, on_chunk);
 }
 
+std::optional<size_t> BundleSynthesizer::stream_chunk_frames() const {
+    if (!streaming_loaded_) return std::nullopt;
+    return impl_->stream_cfg.chunk_frames;
+}
+
 
 } // namespace holos

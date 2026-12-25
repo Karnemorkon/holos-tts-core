@@ -11,9 +11,20 @@
       → синтез за іменем голосу (пресети та клони в одному просторі ембеддінгів)
 ```
 
+Спільний пайплайн для всіх точок входу — `holos::Pipeline` (`src/core/pipeline.{h,cpp}`):
+завантаження бандла/legacy-моделей, verbalizer, фонемізація й наголос, каталог голосів,
+клонування/видалення, синтез PCM, стрімінг і діалог. На ньому працюють:
+
+| Точка входу | Що робить |
+|---|---|
+| `holos-server` (`server/`) | Drogon HTTP/WS API, Web UI, `POST /mcp` (`server/src/mcp.cpp`) |
+| `holos-cli` (`src/cli/`) | автономний CLI: `synth`/`--stream`, `info`, `voices`, `verbalize`, `phonemes`, `stress`, `clone`, `delete-voice` |
+| `holos-mcp` (`src/mcp/`) | stdio-проксі: newline-delimited JSON-RPC → HTTP `POST /mcp` |
+
 Ядро — C++20-бібліотека (`src/core`), сервер — Drogon (`server/`), інференс — ONNX
 Runtime. Python у рантаймі не використовується: він потрібен лише для завантаження
-моделей і службових скриптів.
+моделей і службових скриптів. Докладно про CLI й MCP — [CLI.md](CLI.md),
+[MCP.md](MCP.md).
 
 **Розбиття по реченнях і паузи.** Текст ділиться на частини по межах речення
 (`після ".!? "`, `TextPrep::split_to_parts`), одна частина = одне речення. Між
@@ -119,10 +130,12 @@ Voice encoder (StyleEncoder з HolosTTS, експорт в ONNX int8) перет
 ## Структура репозиторію
 
 ```text
-src/core/      бібліотека ядра (текст, вербалізація, стрес, фонеми, ONNX, аудіо)
-src/cli/       holos-cli
-server/        Drogon HTTP/WS (:8004)
-scripts/       download_models.py (HF → models/), бенчмарки
+src/core/      бібліотека ядра (текст, вербалізація, стрес, фонеми, ONNX, аудіо,
+               спільний Pipeline)
+src/cli/       holos-cli (+ строгий парсер cli_args)
+src/mcp/       holos-mcp (stdio-проксі до POST /mcp)
+server/        Drogon HTTP/WS + MCP /mcp (:8004)
+scripts/       download_models.py (HF → models/), бенчмарки, smoke-тести
 tools/         допоміжні скрипти (конвертація int8, паритет PCM, експорт енкодера)
 tests/         unit + golden-тести
 cmake/         FetchContent-залежності
