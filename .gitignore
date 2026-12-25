@@ -3,6 +3,7 @@ build/
 build-*/
 cmake-build-*/
 CMakeUserPresets.json
+Testing/
 
 # IDE
 .vscode/
