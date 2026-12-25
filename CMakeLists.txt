@@ -60,7 +60,7 @@ else()
 endif()
 
 if(HOLOS_WITH_ORT)
-  target_sources(holos_core PRIVATE src/core/phonemize.cpp src/core/synth.cpp src/core/voices.cpp src/core/audio.cpp src/core/accentor.cpp src/core/audio_io.cpp src/core/voice_encoder.cpp src/core/bundle.cpp src/core/bundle_synthesizer.cpp src/core/pipeline.cpp)
+  target_sources(holos_core PRIVATE src/core/phonemize.cpp src/core/synth.cpp src/core/voices.cpp src/core/audio.cpp src/core/accentor.cpp src/core/lilstressor.cpp src/core/audio_io.cpp src/core/voice_encoder.cpp src/core/bundle.cpp src/core/bundle_synthesizer.cpp src/core/pipeline.cpp)
   target_compile_definitions(holos_core PUBLIC HOLOS_WITH_ORT=1)
   target_link_libraries(holos_core PRIVATE dr_wav)
   if(HOLOS_ORT_ROOT)

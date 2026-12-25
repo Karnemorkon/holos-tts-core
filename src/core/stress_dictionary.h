@@ -42,6 +42,10 @@ public:
     // або OOV, або справжня омонімія (тоді наголос визначає accentor).
     std::vector<int> accent_positions(std::string_view word) const;
 
+    // Явний запис користувача (stress_user.txt) для слова; nullopt = немає.
+    // Має найвищий пріоритет після ручного наголосу в тексті.
+    std::optional<std::vector<int>> user_stress(std::string_view word) const;
+
     // Усі словникові записи наголосу для слова (порожній = OOV). Кожен запис —
     // список codepoint-позицій наголосу. Потрібен, щоб accentor не вигадав
     // позицію, якої немає в жодному варіанті.

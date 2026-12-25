@@ -135,6 +135,7 @@ void Pipeline::load(const PipelineConfig& cfg) {
         if (c.voices_json.empty()) c.voices_json = join_path(c.models_dir, "voices.json");
         if (c.onnx.empty()) c.onnx = resolve_onnx(c.models_dir, c.model_format);
         if (c.accentor.empty()) c.accentor = join_path(c.models_dir, "accentor-lite.onnx");
+        if (c.lilstressor.empty()) c.lilstressor = resolve_lilstressor(c.models_dir);
         if (c.voice_encoder.empty())
             c.voice_encoder = join_path(c.models_dir, "voice_encoder.onnx");
     }
@@ -143,7 +144,7 @@ void Pipeline::load(const PipelineConfig& cfg) {
     cfg_ = c;
     neural_.reset();
 
-    phonemizer = std::make_unique<Phonemizer>(c.trie, c.accentor);
+    phonemizer = std::make_unique<Phonemizer>(c.trie, c.accentor, c.lilstressor);
     synth = std::make_unique<Synthesizer>(c.onnx, c.threads, parse_model_format(c.model_format));
 
     // Бандл holos-onnx несе власні голоси (voices.npz) і фонемний словник

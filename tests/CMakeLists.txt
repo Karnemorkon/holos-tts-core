@@ -71,6 +71,16 @@ if(TARGET holos_core)
       "${CMAKE_CURRENT_SOURCE_DIR}/voice_encoder_golden.txt"
       "${HOLOS_TEST_VOICE_ENCODER}")
     set_tests_properties(voice_encoder_golden PROPERTIES SKIP_RETURN_CODE 77)
+
+    # Golden-тест lilstressor-uk (INT8, C++ ORT vs Python ORT на dev500);
+    # skip (77) без моделі. HOLOS_TEST_TRIE додатково перевіряє гібридний пріоритет.
+    add_executable(test_lilstressor_golden test_lilstressor_golden.cpp)
+    target_link_libraries(test_lilstressor_golden PRIVATE holos_core)
+    add_test(NAME lilstressor_golden COMMAND test_lilstressor_golden
+      "${CMAKE_CURRENT_SOURCE_DIR}/lilstressor_golden.tsv"
+      "$ENV{HOLOS_TEST_LILSTRESSOR}"
+      "$ENV{HOLOS_TEST_TRIE}")
+    set_tests_properties(lilstressor_golden PROPERTIES SKIP_RETURN_CODE 77)
   endif()
 
   # Neural verbalizer golden (vs Python ONNX); skip (77) якщо моделі недоступні.

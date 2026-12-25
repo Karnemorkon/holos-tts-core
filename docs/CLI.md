@@ -78,7 +78,9 @@ holos-cli synth "Привіт, як справи?" --voice "Жіноче кон�
 | `HOLOS_THREADS` | потоки ORT (типово авто; `0` = авто) |
 | `HOLOS_MAX_TEXT_CHARS` | ліміт для `synth --stream` (типово 50000) |
 | `HOLOS_MAX_NONSTREAM_CHARS` | ліміт для `synth` без `--stream` (типово 50000) |
-| `HOLOS_STRESS_USER` | словник наголосів користувача для `stress`/синтезу |
+| `HOLOS_STRESS_USER` | словник наголосів користувача для `stress`/синтезу (має перевагу над `lilstressor`) |
+| `HOLOS_LILSTRESSOR` | явний шлях до INT8-ваг `lilstressor-uk` |
+| `HOLOS_STRESS_BACKEND` | `auto` (типово) / `legacy` / `off` — відкат на `stress.trie` + `accentor-lite` |
 
 `--threads N` перевизначає `HOLOS_THREADS` (0–1024; `0` = авто).
 
@@ -212,7 +214,9 @@ holos-cli info --json --models-dir /root/models --threads 4
 `threads`, `voices`, `custom_voices`, `cloning`, `verbalizer`
 (`neural+rule`/`rule`), `max_text_chars`, `max_nonstream_chars`, ефективні шляхи
 `models_dir`, `onnx`, `trie`, `accentor`, `voice_encoder`, `speakers_dir`,
-`verbalizer_dir`, `user_stress_path`. Для бандла додаються `sample_rate`,
+`verbalizer_dir`, `lilstressor`, `user_stress_path`, а також `stress`
+(`dictionary-lilstressor`/`dictionary-accentor`) і `lilstressor_loaded`.
+Для бандла додаються `sample_rate`,
 `samples_per_frame`, `max_frames`, `streaming` і `chunk_frames_max`. Для legacy
 `streaming: false`. Людський вивід — пари `ключ: значення`, перший рядок
 `holos-cli <версія>`.
@@ -243,10 +247,10 @@ holos-cli phonemes "Привіт, світ!"
 holos-cli phonemes --raw-stress "Привіт, світ!"
 ```
 
-Друкує фонеми (по рядку на частину/речення) через словник наголосів +
-accentor-lite. Потрібен `stress.trie` (`--models-dir` / `HOLOS_MODELS_DIR` /
-`HOLOS_TRIE`). Опції: `--raw-stress`, `--text`, `--text-file`, `--models-dir`.
-TTS-модель не завантажується.
+Друкує фонеми (по рядку на частину/речення) через контекстний `lilstressor-uk`
+(або словник + accentor-lite без нього). Потрібен `stress.trie`
+(`--models-dir` / `HOLOS_MODELS_DIR` / `HOLOS_TRIE`). Опції: `--raw-stress`,
+`--text`, `--text-file`, `--models-dir`. TTS-модель не завантажується.
 
 ## `stress`
 
@@ -254,9 +258,10 @@ TTS-модель не завантажується.
 holos-cli stress "Привіт, світ!"
 ```
 
-Друкує текст із наголосами U+0301 через словник + accentor-lite (той самий
-шлях, що під час синтезу). Враховує `HOLOS_STRESS_USER` / `stress_user.txt`.
-Опції: `--text`, `--text-file`, `--models-dir`. Потрібен `stress.trie`.
+Друкує текст із наголосами U+0301 (той самий шлях, що під час синтезу):
+ручний наголос > `HOLOS_STRESS_USER` / `stress_user.txt` > `lilstressor-uk`
+INT8 > `stress.trie` + accentor-lite (фолбек). Опції: `--text`, `--text-file`,
+`--models-dir`. Потрібен `stress.trie`.
 
 ## `clone`
 

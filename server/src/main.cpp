@@ -2293,6 +2293,7 @@ int main() {
     const holos::SynthesizerMode synth_mode = holos::parse_model_format(model_format);
     std::string onnx = holos::resolve_onnx(models, model_format);
     std::string accentor = env("HOLOS_ACCENTOR", models + "/accentor-lite.onnx");
+    std::string lilstressor = holos::resolve_lilstressor(models);
     std::string voice_encoder = env("HOLOS_VOICE_ENCODER", models + "/voice_encoder.onnx");
     std::string speakers_dir = env("HOLOS_SPEAKERS_DIR", "/app/speakers");
     std::string verbalizer_dir = env("HOLOS_VERBALIZER_DIR", "");
@@ -2309,7 +2310,7 @@ int main() {
 
     LOG_INFO << "loading models: trie=" << trie << " vocab=" << vocab
              << " voices=" << voices_json << " onnx=" << onnx
-             << " accentor=" << accentor;
+             << " accentor=" << accentor << " lilstressor=" << lilstressor;
     LOG_INFO << "model format: " << model_format
              << (synth_mode == holos::SynthesizerMode::Auto ? " (auto-detect)" : "");
     holos::PipelineConfig cfg;
@@ -2319,6 +2320,7 @@ int main() {
     cfg.voices_json = voices_json;
     cfg.onnx = onnx;
     cfg.accentor = accentor;
+    cfg.lilstressor = lilstressor;
     cfg.voice_encoder = voice_encoder;
     cfg.speakers_dir = speakers_dir;
     cfg.verbalizer_dir = verbalizer_dir;
@@ -2328,7 +2330,9 @@ int main() {
     cfg.max_nonstream_chars = g_max_nonstream_chars;
     g_engine.load(cfg);
     LOG_INFO << "models loaded; voices=" << g_engine.voice_names.size()
-             << " vocab=" << g_engine.tokenizer.vocab_size();
+             << " vocab=" << g_engine.tokenizer.vocab_size()
+             << " lilstressor=" << (g_engine.phonemizer && g_engine.phonemizer->lilstressor_loaded()
+                                        ? "ready" : "disabled");
     LOG_INFO << "cloning: " << (g_engine.cloning_ready() ? "ready" : "disabled")
              << " (encoder=" << voice_encoder << " speakers=" << speakers_dir << ")";
     if (!verbalizer_dir.empty()) {
@@ -2393,10 +2397,13 @@ int main() {
                 j["version"] = HOLOS_VERSION;
                 j["provider"] = g_engine.provider();
                 j["threads"] = g_engine.synth->intra_threads();
-                // Стратегія автонаголосу: словник (stress.trie) спершу, для
-                // OOV/неоднозначних омонімів — нейро accentor; слова без
-                // голосних і є/ґ-ініціальні пропускаються (як в апстрімі).
-                j["stress"] = "dictionary-accentor";
+                // Стратегія автонаголосу: ручний наголос > словник користувача >
+                // контекстна модель lilstressor-uk > legacy accentor + stress.trie.
+                const bool lil_ready = g_engine.phonemizer &&
+                                       g_engine.phonemizer->lilstressor_loaded();
+                j["stress"] = lil_ready ? "dictionary-lilstressor" : "dictionary-accentor";
+                j["lilstressor_loaded"] = lil_ready;
+                j["lilstressor"] = g_engine.config().lilstressor;
                 j["voices"] = (int)g_engine.voice_names.size();
                 j["cloning"] = g_engine.cloning_ready();
                 // Ліміти довжини тексту в Unicode code points (0 = без ліміту):

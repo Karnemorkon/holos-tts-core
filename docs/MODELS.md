@@ -17,8 +17,9 @@ fp32/legacy/CT2-бекапи вантажаться лише за потреби
 | Neural verbalizer Gemma-3-270M int8 (legacy) | `verbalizer/gemma-int8/` | відкат, `--with-gemma` |
 | Neural verbalizer M2M100 int8 (legacy) | `verbalizer/onnx-int8/` | відкат, `--with-m2m100` |
 | Neural verbalizer CT2 int8 (legacy) | `verbalizer/ct2-int8/` | той самий, CTranslate2 |
-| Accentor (ONNX, single-file) | `accentor/` | нейро-фолбек наголосу |
-| Stress trie | `stress/stress.trie` | словниковий наголос |
+| Контекстний наголос `lilstressor-uk` INT8 (дефолт, 22,42 МБ) | `stress/lilstressor-int8/` | наголос омонімів/OOV за контекстом речення |
+| Accentor (ONNX, single-file) | `accentor/` | нейро-фолбек наголосу (legacy) |
+| Stress trie | `stress/stress.trie` | словниковий наголос / фолбек |
 
 ```bash
 pip install huggingface_hub
@@ -26,8 +27,9 @@ python3 scripts/download_models.py --out models --format bundle   # дефолт
 python3 scripts/download_models.py --out models --format legacy  # старий однографовий
 # legacy Gemma (+226 МБ, для відкату): --with-gemma
 # legacy M2M100 (+~0.7 ГБ, для відкату): --with-m2m100
+# без контекстної моделі наголосу (економія 22,42 МБ): --no-lilstressor
 # примусово перезавантажити: --force
-# перевірити SHA256SUMS і voices.npz/voices.json без завантаження: --verify-only
+# перевірити SHA256SUMS, lilstressor INT8 і voices.npz/voices.json: --verify-only
 # вимкнути перевірку (не рекомендується): --no-verify
 ```
 
@@ -102,8 +104,8 @@ holos-onnx/
 
 Шляхи всередині каталогу моделей можна перевизначити змінними `HOLOS_TRIE`,
 `HOLOS_VOCAB`, `HOLOS_VOICES`, `HOLOS_ONNX`, `HOLOS_ACCENTOR`,
-`HOLOS_VOICE_ENCODER`, `HOLOS_MODEL_FORMAT` — див.
-[CONFIGURATION.md](CONFIGURATION.md).
+`HOLOS_VOICE_ENCODER`, `HOLOS_MODEL_FORMAT`, `HOLOS_LILSTRESSOR`,
+`HOLOS_STRESS_BACKEND` — див. [CONFIGURATION.md](CONFIGURATION.md).
 
 ## Ліцензії
 
@@ -116,3 +118,7 @@ MIT. Вбудовані голоси — **CC0-1.0**, датасет
 [Gemma Terms of Use](https://ai.google.dev/gemma/terms); похідна —
 [skypro1111/gemma-3-270m-uk-verbalizer](https://huggingface.co/skypro1111/gemma-3-270m-uk-verbalizer).
 Legacy M2M100 — [Helsinki-NLP](https://huggingface.co/Helsinki-NLP) / [skypro1111](https://huggingface.co/skypro1111).
+Контекстний наголос `lilstressor-uk` — [skypro1111/lilstressor-uk](https://huggingface.co/skypro1111/lilstressor-uk),
+похідні INT8-ваги в `Morkon/holos-native-models` під **Apache-2.0**
+(`stress/lilstressor-int8/LICENSE-APACHE-2.0.txt`, `NOTICE.md`); C++-порт у
+holos-tts-core — MIT.

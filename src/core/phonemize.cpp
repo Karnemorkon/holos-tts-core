@@ -2,9 +2,12 @@
 
 #include "core/accentor.h"
 #include "core/ipa_uk.h"
+#include "core/lilstressor.h"
 #include "core/text_prep.h"
 
 #include <cstdlib>
+#include <filesystem>
+#include <unordered_set>
 
 namespace holos {
 namespace {
@@ -100,17 +103,30 @@ std::string default_user_stress_path(const std::string& trie_path) {
     return dir + "/stress_user.txt";
 }
 
-// Словниковий + neural наголос: словник спершу; якщо без наголосу -> accentor.
+// Словниковий + neural наголос. У контекстному режимі (lilstressor): ручний
+// наголос > словник користувача > контекстна модель > legacy accentor > trie.
+// У legacy-режимі зберігаємо стару поведінку dict.accent_positions (включно з
+// «unconstrained» вибором для омонімів).
 std::string stress_word(const StressDictionary& dict, const Accentor* accentor,
-                        std::string_view word) {
+                        int context_cp, bool context_mode, std::string_view word) {
     // Наголос уже задано у тексті (ручний '+' -> U+0301) — слово не перестресовуємо.
     if (word.find("\u0301") != std::string_view::npos) return std::string(word);
 
-    const std::vector<int> chosen = dict.accent_positions(word);
-    if (!chosen.empty()) return dict.stress_at(word, chosen);
+    if (context_mode) {
+        // Контекстна модель lilstressor точніша за статичний trie навіть для
+        // «однозначних» записів (історичні/термінологічні варіанти залежать від
+        // речення). Пріоритет: ручний наголос > stress_user.txt > lilstressor >
+        // legacy accentor > статичний trie.
+        if (auto u = dict.user_stress(word); u && !u->empty())
+            return dict.stress_at(word, *u);
+        if (context_cp >= 0) return dict.stress_at(word, {context_cp});
+    } else {
+        const std::vector<int> chosen = dict.accent_positions(word);
+        if (!chosen.empty()) return dict.stress_at(word, chosen);
+    }
 
-    // Словник не дав наголосу: або OOV, або справжня омонімія.
     const auto variants = dict.accent_variants(word);
+
     // Слова без голосних (в, з, й, є) не мають наголосу: accentor у Python їх
     // пропускає (WORD_MATCH_RULES вимагає голосний), інакше він ставить
     // наголос у довільне місце ("в́"). accentor_accepts повторює й решту
@@ -121,7 +137,7 @@ std::string stress_word(const StressDictionary& dict, const Accentor* accentor,
         neural = accentor->stress(word);
         neural_pos = acute_position(neural);
     }
-    if (variants.empty()) // OOV: довіряємо accentor
+    if (variants.empty()) // OOV: довіряємо neural
         return neural_pos >= 0 ? neural : std::string(word);
 
     // Омонім: accentor часто вгадує потрібне читання, але іноді ставить
@@ -135,11 +151,77 @@ std::string stress_word(const StressDictionary& dict, const Accentor* accentor,
     return dict.stress_at(word, variants.front());
 }
 
-// Словниковий+neural наголос по тексту: кожне слово -> dict.stress (+ accentor fallback).
+std::string stress_word(const StressDictionary& dict, const Accentor* accentor,
+                        std::string_view word) {
+    return stress_word(dict, accentor, -1, false, word);
+}
+
+namespace {
+// Збирає байтові зміщення голосних із контекстної моделі та відображає їх у
+// codepoint-індекси всередині кожного слова вихідного тексту.
+std::vector<int> context_stress_positions(const LilStressor* lil, std::string_view text) {
+    // Модель навчена на «чистій» поверхні без U+0301, тому прибираємо ручні
+    // наголоси перед інференсом і зберігаємо відображення байтів назад у text.
+    std::string plain;
+    std::vector<size_t> orig_to_plain(text.size(), static_cast<size_t>(-1));
+    plain.reserve(text.size());
+    size_t i = 0;
+    while (i < text.size()) {
+        size_t start = i;
+        uint32_t cp = decode_cp(text, i);
+        if (cp != 0x0301) {
+            size_t plain_off = plain.size();
+            plain.append(text, start, i - start);
+            for (size_t k = start; k < i; ++k) orig_to_plain[k] = plain_off;
+        }
+    }
+    std::unordered_set<size_t> predicted;
+    for (size_t off : lil->stress_offsets(plain))
+        if (off < plain.size()) predicted.insert(off);
+
+    std::vector<int> positions; // -1 для слова без предикції моделі
+    i = 0;
+    while (i < text.size()) {
+        size_t j = i;
+        uint32_t cp = decode_cp(text, j);
+        if (!is_word_cp(cp)) { i = j; continue; }
+        size_t start = i;
+        while (i < text.size()) {
+            size_t k = i;
+            if (!is_word_cp(decode_cp(text, k))) break;
+            i = k;
+        }
+        int pred = -1;
+        int cp_idx = 0;
+        size_t k = start;
+        while (k < i) {
+            size_t byte_start = k;
+            decode_cp(text, k);
+            if (pred < 0 && orig_to_plain[byte_start] != static_cast<size_t>(-1) &&
+                predicted.count(orig_to_plain[byte_start]))
+                pred = cp_idx;
+            ++cp_idx;
+        }
+        // Позиція вставки U+0301 (індекс codepoint ПІСЛЯ голосного), як у
+        // stress.trie та acute_position(neural), а не індекс самого голосного.
+        positions.push_back(pred < 0 ? -1 : pred + 1);
+    }
+    return positions;
+}
+} // namespace
+
+// Наголос у тексті: ручний > stress_user.txt > контекстна модель lilstressor >
+// legacy accentor + trie (або лише trie + accentor без lilstressor).
+// Той самий шлях для Phonemizer::phonemize, CLI stress та stress-dump.
 std::string stress_text(const StressDictionary& dict, const Accentor* accentor,
-                        std::string_view text) {
-    std::string out; out.reserve(text.size());
-    size_t i = 0, n = text.size();
+                        const LilStressor* lil, std::string_view text) {
+    const bool context_mode = lil && lil->loaded() && !text.empty();
+    std::vector<int> context;
+    if (context_mode)
+        context = context_stress_positions(lil, text);
+
+    std::string out; out.reserve(text.size() + 16);
+    size_t i = 0, n = text.size(), word_idx = 0;
     while (i < n) {
         size_t j = i;
         uint32_t cp = decode_cp(text, j); // j = кінець цього codepoint
@@ -151,7 +233,10 @@ std::string stress_text(const StressDictionary& dict, const Accentor* accentor,
                 if (!is_word_cp(c2)) break;
                 i = k;
             }
-            out += stress_word(dict, accentor, text.substr(start, i - start));
+            int pred = (word_idx < context.size()) ? context[word_idx] : -1;
+            ++word_idx;
+            out += stress_word(dict, accentor, pred, context_mode,
+                               text.substr(start, i - start));
         } else {
             out.append(text, i, j - i);
             i = j;
@@ -160,7 +245,13 @@ std::string stress_text(const StressDictionary& dict, const Accentor* accentor,
     return out;
 }
 
-Phonemizer::Phonemizer(const std::string& stress_trie_path, const std::string& accentor_onnx)
+std::string stress_text(const StressDictionary& dict, const Accentor* accentor,
+                        std::string_view text) {
+    return stress_text(dict, accentor, nullptr, text);
+}
+
+Phonemizer::Phonemizer(const std::string& stress_trie_path, const std::string& accentor_onnx,
+                       const std::string& lilstressor_onnx)
     : dict_(stress_trie_path, default_user_stress_path(stress_trie_path)) {
     if (!accentor_onnx.empty()) {
         try {
@@ -170,9 +261,30 @@ Phonemizer::Phonemizer(const std::string& stress_trie_path, const std::string& a
             accentor_.reset();
         }
     }
+    std::string lil_path = lilstressor_onnx;
+    if (lil_path == "off" || lil_path == "legacy") {
+        lil_path.clear();
+    } else if (lil_path.empty()) {
+        size_t slash = stress_trie_path.find_last_of("/\\");
+        std::string dir = (slash == std::string::npos) ? std::string(".") : stress_trie_path.substr(0, slash);
+        lil_path = resolve_lilstressor(dir);
+    } else {
+        std::error_code ec;
+        if (!std::filesystem::is_regular_file(lil_path, ec)) lil_path.clear();
+    }
+    if (!lil_path.empty()) {
+        try {
+            lil_ = std::make_unique<LilStressor>(lil_path);
+        } catch (...) {
+            // lilstressor опційний — працюємо зі словником + legacy accentor
+            lil_.reset();
+        }
+    }
 }
 
 Phonemizer::~Phonemizer() = default;
+
+bool Phonemizer::lilstressor_loaded() const { return lil_ && lil_->loaded(); }
 
 size_t Phonemizer::user_stress_size() const { return dict_.user_size(); }
 
@@ -187,7 +299,7 @@ std::vector<std::string> Phonemizer::phonemize(const std::string& text, bool raw
     for (const std::string& part : TextPrep::split_to_parts(text, false)) {
         std::string norm = TextPrep::normalize_part(part);
         if (norm.empty()) continue;
-        std::string stressed = raw_stress ? norm : stress_text(dict_, accentor_.get(), norm);
+        std::string stressed = raw_stress ? norm : stress_text(dict_, accentor_.get(), lil_.get(), norm);
         std::string ph = ipa::transcribe(stressed);
         if (!ph.empty()) result.push_back(std::move(ph));
     }

@@ -391,6 +391,10 @@ std::vector<int> StressDictionary::accent_positions(std::string_view word) const
     return p2.chosen;
 }
 
+std::optional<std::vector<int>> StressDictionary::user_stress(std::string_view word) const {
+    return user_find(word);
+}
+
 std::string StressDictionary::stress_at(std::string_view word,
                                         const std::vector<int>& positions) const {
     if (positions.empty()) return std::string(word);

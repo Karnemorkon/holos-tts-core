@@ -37,9 +37,9 @@
 - **Автовербалізація**: `neural` (`lilnormalizer-uk` v10: 3 FP32 ONNX-графи + детерміновані
   guardrails, типово), `rule` (C++ регулярки) або `off`; legacy Gemma-3-270M int8
   лишається для відкату;
-  наголос — словник marisa-trie (2.9 млн форм; апострофи ʼ/’ згортаються до ASCII) +
-  accentor-lite ONNX (той самий, що й у апстрімі) для OOV і омонімів — 98,4%
-  збігу з авторським конвеєром на 10,7 тис. токенів (див. docs/ARCHITECTURE.md).
+  наголос — контекстний `lilstressor-uk` INT8 (22,4 МБ, Apache-2.0; 97,75% на
+  `uk-stressbench` dev500 проти 84,27% у словниковому фолбеку `stress.trie` +
+  accentor-lite, див. docs/ARCHITECTURE.md та docs/BENCHMARKS.md).
 - **Потоковий синтез**: REST-стрім (`/v1/audio/speech`), WebSocket `/api/ws/synthesize`
   (PCM16-чанки) і вбудований Web UI.
 - **Прев'ю голосів у Web UI**: кнопка 🔊 біля кожного вибору голосу (одиночний текст і
@@ -72,7 +72,7 @@ curl http://localhost:8004/healthz
 ```
 
 Ознака готовності:
-`{"status":"ok","engine":"holos-tts-core-native","version":"0.9.1","verbalizer":"neural+rule","stress":"dictionary-accentor","cloning":true,...}`.
+`{"status":"ok","engine":"holos-tts-core-native","version":"0.9.1","verbalizer":"neural+rule","stress":"dictionary-lilstressor","cloning":true,...}`.
 
 Потрібен Docker + Compose і ≥1 ГБ RAM (`lilnormalizer-uk`-дефолт тримає ~0.6 ГБ RSS;
 legacy Gemma — ~1.1 ГБ; rule-only — ~468 МБ).
@@ -131,15 +131,17 @@ python3 scripts/download_models.py --out models
 
 ## Наголоси та паузи
 
-- **Автонаголос**: словник marisa-trie (2.9 млн форм) + accentor-lite для невідомих
-  слів — див. «Можливості» та docs/ARCHITECTURE.md.
+- **Автонаголос**: контекстна модель `lilstressor-uk` INT8 для омонімів і невідомих
+  слів (фолбек без неї — `stress.trie` + accentor-lite) — див. «Можливості» та
+  docs/ARCHITECTURE.md. Відкат: `HOLOS_STRESS_BACKEND=legacy`.
 - **Ручний наголос у тексті**: поставте `+` після голосної, на якій має бути наголос:
   `зам+ок` → `замóк`, `ка+ва` → `кáва`, `но+ги` → `нóги`. Працює і в звичайному
   режимі, і в `raw_stress`. Якщо `+` стоїть не після голосної (`к+ава`), наголос
   автоматично переноситься на наступну голосну.
 - **Словник користувача `stress_user.txt`** (у каталозі `models`, поряд зі
   `stress.trie`): додайте слова у форматі `ка+ва` — ваші записи мають перевагу над
-  основним словником. Це дозволяє виправляти невірні наголоси без перезбірки.
+  контекстною моделлю й основним словником. Це дозволяє виправляти невірні наголоси
+  без перезбірки.
   **Редагувати зручніше у веб-інтерфейсі: вкладка «Наголоси»** (додавання,
   видалення із підтвердженням, зміни застосовуються одразу). Файл можна правити
   й вручну (у файлі є пояснення та приклади) — після перезапуску програми.
@@ -191,7 +193,9 @@ python3 scripts/download_models.py --out models
   (© Google, [Gemma Terms of Use](https://ai.google.dev/gemma/terms)) та
   [skypro1111/gemma-3-270m-uk-verbalizer](https://huggingface.co/skypro1111/gemma-3-270m-uk-verbalizer);
   legacy M2M100 — [Helsinki-NLP](https://huggingface.co/Helsinki-NLP) / [skypro1111](https://huggingface.co/skypro1111).
-- **Наголос**: [ukrainian-word-stress](https://github.com/patriotyk/ukrainian-word-stress),
+- **Наголос**: [lilstressor-uk](https://huggingface.co/skypro1111/lilstressor-uk)
+  (Apache-2.0; INT8-ваги в `Morkon/holos-native-models` із `LICENSE-APACHE-2.0.txt`
+  і `NOTICE.md`), [ukrainian-word-stress](https://github.com/patriotyk/ukrainian-word-stress),
   [ipa-uk](https://github.com/patriotyk/ipa-uk), [ukrainian-accentor](https://github.com/egorsmkv/ukrainian-accentor).
 - **Залежності**: ONNX Runtime, Drogon, marisa-trie, utf8proc, PCRE2, nlohmann_json,
   dr_wav — див. `cmake/` і `docker/Dockerfile`.

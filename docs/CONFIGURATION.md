@@ -11,7 +11,9 @@
 | `HOLOS_ONNX` | `$MODELS/holos_cpu_int8.onnx` | TTS-модель: каталог бандла або legacy `.onnx` |
 | `HOLOS_MODEL_FORMAT` | `auto` | `auto` = бандл, якщо є `holos_onnx.json`; `bundle`/`legacy` — примусово |
 | `HOLOS_ACCENTOR` | `$MODELS/accentor-lite.onnx` | нейро-фолбек наголосу |
-| `HOLOS_STRESS_USER` | `$MODELS/stress_user.txt` | словник наголосів користувача (опційний; записи мають перевагу над `stress.trie`) |
+| `HOLOS_STRESS_USER` | `$MODELS/stress_user.txt` | словник наголосів користувача (опційний; пріоритет після ручного `+`/U+0301, вище за `lilstressor` і `stress.trie`) |
+| `HOLOS_LILSTRESSOR` | `$MODELS/stress/lilstressor-int8/model.onnx` | явний шлях до INT8-ваг `lilstressor-uk` (файл або каталог з `model.onnx`) |
+| `HOLOS_STRESS_BACKEND` | `auto` | `auto` = контекстна модель `lilstressor-uk` (якщо файл є); `legacy`/`off` = відкат на `stress.trie` + `accentor-lite` без контекстної моделі |
 | `HOLOS_VOICE_ENCODER` | `$MODELS/voice_encoder.onnx` | енкодер для клонування (немає файлу → клонування вимкнено) |
 | `HOLOS_SPEAKERS_DIR` | `/app/speakers` (сервер); `speakers/` поруч із моделями (CLI) | каталог клонованих голосів (`*.npy`) |
 | `HOLOS_VERBALIZER_DIR` | `""` (rule-only) у сервері; автопошук у CLI | neural verbalizer; порожній = rule-only |

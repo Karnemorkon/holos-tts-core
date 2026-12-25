@@ -63,6 +63,7 @@ struct PipelineConfig {
     std::string voices_json;
     std::string onnx;
     std::string accentor;
+    std::string lilstressor; // контекстна модель lilstressor-uk (INT8); "" = автопошук
     std::string voice_encoder;
     std::string speakers_dir;
     std::string verbalizer_dir;

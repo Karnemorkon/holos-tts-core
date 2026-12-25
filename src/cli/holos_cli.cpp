@@ -228,6 +228,7 @@ holos::PipelineConfig make_config(const std::string& models_dir, int threads) {
     if (const std::string v = env_nonempty("HOLOS_VOCAB"); !v.empty()) cfg.vocab = v;
     if (const std::string v = env_nonempty("HOLOS_VOICES"); !v.empty()) cfg.voices_json = v;
     if (const std::string v = env_nonempty("HOLOS_ACCENTOR"); !v.empty()) cfg.accentor = v;
+    cfg.lilstressor = holos::resolve_lilstressor(models_dir);
     if (const std::string v = env_nonempty("HOLOS_VOICE_ENCODER"); !v.empty())
         cfg.voice_encoder = v;
     cfg.speakers_dir = resolve_speakers_dir(Parsed{}, models_dir);
@@ -567,7 +568,7 @@ void print_phonemes_help(std::ostream& os) {
 
 void print_stress_help(std::ostream& os) {
     os << "Використання: holos-cli stress [опції] <текст>\n"
-       << "  Виводить текст із наголосами (U+0301) через словник + accentor.\n"
+       << "  Виводить текст із наголосами (U+0301) через словник + контекстну модель lilstressor-uk.\n"
        << "  --text TEXT | --text-file FILE   Джерело тексту\n"
        << "  --models-dir DIR         Каталог моделей\n";
 }
@@ -834,7 +835,9 @@ int cmd_info(int argc, char** argv, const char* argv0) {
     j["provider"] = pipeline.provider();
     j["model_format"] = bundle ? "bundle" : "legacy";
     j["threads"] = pipeline.synth ? pipeline.synth->intra_threads() : 0;
-    j["stress"] = "dictionary-accentor";
+    const bool lil_ready = pipeline.phonemizer && pipeline.phonemizer->lilstressor_loaded();
+    j["stress"] = lil_ready ? "dictionary-lilstressor" : "dictionary-accentor";
+    j["lilstressor_loaded"] = lil_ready;
     j["voices"] = pipeline.preset_voice_names().size();
     j["custom_voices"] = pipeline.custom_voice_names().size();
     j["cloning"] = pipeline.cloning_ready();
@@ -855,6 +858,7 @@ int cmd_info(int argc, char** argv, const char* argv0) {
     j["onnx"] = pcfg.onnx;
     j["trie"] = pcfg.trie;
     j["accentor"] = pcfg.accentor;
+    j["lilstressor"] = pcfg.lilstressor;
     j["voice_encoder"] = pcfg.voice_encoder;
     j["speakers_dir"] = pcfg.speakers_dir;
     j["verbalizer_dir"] = pcfg.verbalizer_dir;
@@ -930,6 +934,7 @@ int cmd_verbalize(int argc, char** argv, const char* argv0) {
 struct TextModelPaths {
     std::string trie;
     std::string accentor;
+    std::string lilstressor;
 };
 
 TextModelPaths resolve_text_model_paths(const Parsed& p, const char* argv0) {
@@ -948,6 +953,7 @@ TextModelPaths resolve_text_model_paths(const Parsed& p, const char* argv0) {
         if (md) paths.accentor = join_path(*md, "accentor-lite.onnx");
     }
     if (!paths.accentor.empty() && !file_exists(paths.accentor)) paths.accentor.clear();
+    paths.lilstressor = holos::resolve_lilstressor(md ? *md : "");
     return paths;
 }
 
@@ -963,7 +969,7 @@ int cmd_phonemes(int argc, char** argv, const char* argv0) {
     const std::string text = get_text_arg(p);
     const TextModelPaths paths = resolve_text_model_paths(p, argv0);
     try {
-        holos::Phonemizer ph(paths.trie, paths.accentor);
+        holos::Phonemizer ph(paths.trie, paths.accentor, paths.lilstressor);
         for (const auto& part : ph.phonemize(text, p.has("raw-stress"))) {
             std::cout << part << "\n";
         }
@@ -993,7 +999,15 @@ int cmd_stress(int argc, char** argv, const char* argv0) {
                 accentor.reset();
             }
         }
-        std::cout << holos::stress_text(dict, accentor.get(), text) << "\n";
+        std::unique_ptr<holos::LilStressor> lil;
+        if (!paths.lilstressor.empty()) {
+            try {
+                lil = std::make_unique<holos::LilStressor>(paths.lilstressor);
+            } catch (...) {
+                lil.reset();
+            }
+        }
+        std::cout << holos::stress_text(dict, accentor.get(), lil.get(), text) << "\n";
     } catch (const std::exception& e) {
         throw std::runtime_error(std::string("Помилка наголосу: ") + e.what());
     }

@@ -9,7 +9,8 @@ even when the rest of the models is already present.
 Default format is the multi-stage `holos-onnx` bundle:
   models/holos-onnx/{holos_onnx.json,encoder,prosody,decoder,decoder_window,source,voices.npz}
   models/stress.trie
-  models/accentor-lite.onnx
+  models/stress/lilstressor-int8/...   (контекстна модель наголосів, INT8, ~22.4 МБ)
+  models/accentor-lite.onnx            (legacy fallback)
   models/voice_encoder.onnx
   models/verbalizer/lilnormalizer-uk/...
 
@@ -33,7 +34,7 @@ is validated (17 unique names, 256 finite float32 values each) in both
 
 Usage:
   python3 scripts/download_models.py [--out DIR] [--repo REPO]
-      [--format legacy|bundle] [--force] [--with-gemma] [--with-m2m100]
+      [--format legacy|bundle] [--force] [--no-lilstressor] [--with-gemma] [--with-m2m100]
       [--voices-url URL] [--verify | --no-verify] [--verify-only]
 
 Requires: pip install huggingface_hub (not needed for --verify-only).
@@ -77,6 +78,7 @@ FLAT_MAP = {
 # Keep directory structure: repo_prefix -> local_prefix
 TREE_PREFIXES = {
     "verbalizer/lilnormalizer-uk": "verbalizer/lilnormalizer-uk",
+    "stress/lilstressor-int8": "stress/lilstressor-int8",
 }
 
 # Legacy Gemma verbalizer (rollback / A-B): --with-gemma
@@ -318,7 +320,30 @@ def fetch_voices(url: str, out: str, fmt: str, verify: bool = True) -> None:
             os.remove(tmp_npz)
 
 
-def verify_layout(out: str, fmt: str) -> None:
+def verify_lilstressor(out: str) -> None:
+    """Check the INT8 lilstressor-uk weights against config.json (if present)."""
+    d = os.path.join(out, "stress", "lilstressor-int8")
+    model = os.path.join(d, "model.onnx")
+    cfg_path = os.path.join(d, "config.json")
+    if not os.path.isfile(model):
+        raise FileNotFoundError(f"missing lilstressor model: {model}")
+    if not os.path.isfile(cfg_path):
+        raise FileNotFoundError(f"missing lilstressor config: {cfg_path}")
+    with open(cfg_path, encoding="utf-8") as f:
+        cfg = json.load(f)
+    expected = cfg.get("quantized_model_sha256", "")
+    if not expected:
+        raise ValueError(f"{cfg_path}: missing quantized_model_sha256")
+    actual = sha256_file(model)
+    if actual != expected.lower():
+        raise ValueError(f"{model}: SHA256 mismatch (expected {expected}, got {actual})")
+    size = cfg.get("quantized_model_bytes")
+    if size and os.path.getsize(model) != size:
+        raise ValueError(f"{model}: size mismatch (expected {size}, got {os.path.getsize(model)})")
+    print(f"  OK {model}: INT8 lilstressor-uk, {os.path.getsize(model) / 1048576:.2f} MB")
+
+
+def verify_layout(out: str, fmt: str, with_lilstressor: bool = True) -> None:
     print("Verifying model files ...")
     if fmt == "bundle":
         verify_sha256sums(os.path.join(out, "holos-onnx", "SHA256SUMS"),
@@ -327,6 +352,8 @@ def verify_layout(out: str, fmt: str) -> None:
     voices_json = os.path.join(out, "voices.json")
     if os.path.isfile(voices_json):
         verify_voices_json(voices_json)
+    if with_lilstressor:
+        verify_lilstressor(out)
 
 
 def local_relpath(src_rel: str, flat_map: dict[str, str],
@@ -355,6 +382,8 @@ def main() -> int:
                     help="also download legacy Gemma verbalizer (verbalizer/gemma-int8)")
     ap.add_argument("--with-m2m100", action="store_true",
                     help="also download legacy M2M100 verbalizer (verbalizer/onnx-int8)")
+    ap.add_argument("--no-lilstressor", action="store_true",
+                    help="skip the contextual lilstressor-uk INT8 stress model")
     ap.add_argument("--format", choices=["legacy", "bundle"], default="bundle",
                     help="model format to download: legacy (single ONNX) or bundle (holos-onnx)")
     ap.add_argument("--verify", dest="verify", action="store_true", default=True,
@@ -383,6 +412,8 @@ def main() -> int:
         tree_prefixes = dict(TREE_PREFIXES)
         format_name = "bundle"
 
+    if args.no_lilstressor:
+        tree_prefixes.pop("stress/lilstressor-int8", None)
     if args.with_gemma:
         tree_prefixes.update(GEMMA_PREFIX)
     if args.with_m2m100:
@@ -391,7 +422,7 @@ def main() -> int:
 
     if args.verify_only:
         try:
-            verify_layout(args.out, args.format)
+            verify_layout(args.out, args.format, not args.no_lilstressor)
         except Exception as exc:
             print(f"ERROR: verification failed: {exc}", file=sys.stderr)
             return 1
@@ -499,7 +530,7 @@ def main() -> int:
 
     if args.verify:
         try:
-            verify_layout(args.out, args.format)
+            verify_layout(args.out, args.format, not args.no_lilstressor)
         except Exception as exc:
             print(f"ERROR: verification failed: {exc}", file=sys.stderr)
             return 1
