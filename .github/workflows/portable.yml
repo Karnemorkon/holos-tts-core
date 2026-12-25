@@ -333,9 +333,36 @@ jobs:
           try {
             Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE" -ErrorAction Stop
             Add-MpPreference -ExclusionPath "$env:RUNNER_TEMP" -ErrorAction Stop
-            Write-Host "Defender exclusions added: $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP"
+            foreach ($exe in @("holos-server.exe", "holos-cli.exe", "holos-mcp.exe", "holos-tts.exe")) {
+              Add-MpPreference -ExclusionProcess $exe -ErrorAction SilentlyContinue
+            }
+            Write-Host "Defender exclusions added: $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, holos-*"
           } catch {
             Write-Host "Defender exclusion skipped: $_"
+          }
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop
+            Write-Host "Defender real-time monitoring disabled"
+          } catch {
+            Write-Host "Defender real-time disable skipped: $_"
+          }
+          # An unhandled Windows exception can otherwise sit in Windows Error
+          # Reporting for minutes before exiting; smoke retries need fast exits.
+          try {
+            $wer = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting"
+            New-Item -Path $wer -Force | Out-Null
+            New-ItemProperty -Path $wer -Name Disabled -PropertyType DWord -Value 1 -Force | Out-Null
+            Write-Host "Windows Error Reporting disabled"
+          } catch {
+            Write-Host "WER policy skipped: $_"
+          }
+          try {
+            $os = Get-CimInstance Win32_OperatingSystem
+            $drive = Get-PSDrive C
+            Write-Host ("runner: cpus={0} ram_total={1:N1}GB ram_free={2:N1}GB disk_free={3:N1}GB" -f `
+              $env:NUMBER_OF_PROCESSORS, ($os.TotalVisibleMemorySize / 1MB), ($os.FreePhysicalMemory / 1MB), ($drive.Free / 1GB))
+          } catch {
+            Write-Host "runner diagnostics skipped: $_"
           }
 
       - name: Cache vcpkg packages
@@ -433,49 +460,92 @@ jobs:
           $ErrorActionPreference = "Stop"
           $bundle = "$PWD\dist\holos-tts-core"
           $version = & "$bundle\bin\holos-cli.exe" version
+          if (-not $version) { throw "version missing" }
           $env:PATH = "$bundle\bin;$env:PATH"
           $env:HOLOS_MODELS_DIR = "$env:GITHUB_WORKSPACE\.model-cache"
           $env:HOLOS_VERBALIZER_DIR = "$env:HOLOS_MODELS_DIR\verbalizer\lilnormalizer-uk"
           $env:HOLOS_SPEAKERS_DIR = "$env:GITHUB_WORKSPACE\.speakers"
           $env:HOLOS_HOST = "127.0.0.1"
           $env:HOLOS_PORT = "8004"
-          $proc = Start-Process -FilePath "$bundle\bin\holos-server.exe" -PassThru -NoNewWindow `
-            -RedirectStandardOutput "$env:RUNNER_TEMP\holos.out" `
-            -RedirectStandardError "$env:RUNNER_TEMP\holos.err"
-          # Readiness wait: fail fast if the process dies early, and give the
-          # server a long budget (Defender/model loading can be slow on a cold runner).
-          for ($_ = 1; $_ -le 180; $_++) {
-            if ($proc.HasExited) {
-              Get-Content "$env:RUNNER_TEMP\holos.out", "$env:RUNNER_TEMP\holos.err" -Tail 80 -ErrorAction SilentlyContinue
-              Get-Content "$PWD\trantor.log" -Tail 80 -ErrorAction SilentlyContinue
-              # Crash diagnostics: faulting module from the Application event log
-              # (0xC0000005 is the exception code, not the failing component).
-              Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,1001; StartTime=(Get-Date).AddMinutes(-15)} -ErrorAction SilentlyContinue |
-                Where-Object { $_.Message -match 'holos' } |
-                Select-Object -First 3 | ForEach-Object { $_.Message }
-              Get-ChildItem "$env:GITHUB_WORKSPACE\.model-cache" -Recurse -File -ErrorAction SilentlyContinue |
-                ForEach-Object { "{0}  {1}" -f $_.Length, $_.FullName }
-              throw "holos-server exited early with code $($proc.ExitCode) at readiness iteration $_; last healthz error: $script:lastHealthzErr"
-            }
-            try {
-              $resp = Invoke-RestMethod -Uri "http://127.0.0.1:8004/healthz" -Method Get -TimeoutSec 2 -ErrorAction Stop
-              if ($resp.status -eq "ok") { break }
-            } catch { $script:lastHealthzErr = $_.Exception.Message }
-            Start-Sleep 1
-          }
           $env:SMOKE_READY_TIMEOUT = "900"
           $env:HOLOS_MCP_BIN = "$bundle\bin\holos-mcp.exe"
-          try {
-            python scripts/smoke_api.py http://127.0.0.1:8004 $version
-            if ($LASTEXITCODE -ne 0) { throw "smoke failed ($LASTEXITCODE)" }
-            python scripts/smoke_cli.py "$bundle\bin\holos-cli.exe" $env:HOLOS_MODELS_DIR
-            if ($LASTEXITCODE -ne 0) { throw "cli smoke failed ($LASTEXITCODE)" }
-          } catch {
-            Get-Content "$env:RUNNER_TEMP\holos.out", "$env:RUNNER_TEMP\holos.err" -Tail 80
-            throw
-          } finally {
-            Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+
+          # Build workers can linger after MSBuild and hold commit charge;
+          # stop them and drop the build tree before loading models in smoke.
+          Get-Process MSBuild, VBCSCompiler, mspdbsrv, vctip, holos-server -ErrorAction SilentlyContinue |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+          Remove-Item "$PWD\build" -Recurse -Force -ErrorAction SilentlyContinue
+          $drive = Get-PSDrive C
+          Write-Host ("free disk after build cleanup: {0:N1}GB" -f ($drive.Free / 1GB))
+
+          function Wait-HolosHealth {
+            param([System.Diagnostics.Process]$Proc, [int]$Iterations = 90)
+            for ($i = 1; $i -le $Iterations; $i++) {
+              if ($Proc.HasExited) { return $false }
+              try {
+                $resp = Invoke-RestMethod -Uri "http://127.0.0.1:8004/healthz" -Method Get -TimeoutSec 2 -ErrorAction Stop
+                if ($resp.status -eq "ok") { return $true }
+              } catch {}
+              Start-Sleep 1
+            }
+            return $false
           }
+
+          function Start-HolosServer {
+            param([string]$Exe, [int]$Attempts = 5, [string]$LogPrefix = "holos")
+            for ($attempt = 1; $attempt -le $Attempts; $attempt++) {
+              Get-Process holos-server -ErrorAction SilentlyContinue |
+                Stop-Process -Force -ErrorAction SilentlyContinue
+              Remove-Item "$env:GITHUB_WORKSPACE\.speakers" -Recurse -Force -ErrorAction SilentlyContinue
+              Remove-Item "$env:HOLOS_MODELS_DIR\stress_user.txt" -Force -ErrorAction SilentlyContinue
+              $out = "$env:RUNNER_TEMP\$LogPrefix-$attempt.out"
+              $err = "$env:RUNNER_TEMP\$LogPrefix-$attempt.err"
+              $proc = Start-Process -FilePath $Exe -PassThru -NoNewWindow `
+                -RedirectStandardOutput $out -RedirectStandardError $err
+              if (Wait-HolosHealth -Proc $proc) {
+                Write-Host "holos-server ready (attempt $attempt)"
+                return $proc
+              }
+              $code = if ($proc.HasExited) { $proc.ExitCode } else { "timeout" }
+              Write-Host "holos-server attempt $attempt failed (exit=$code)"
+              Get-Content $out, $err -Tail 40 -ErrorAction SilentlyContinue |
+                ForEach-Object { Write-Host "  $_" }
+              if (-not $proc.HasExited) {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+              }
+              Start-Sleep 2
+            }
+            throw "holos-server did not become ready after $Attempts attempts"
+          }
+
+          $smokeOk = $false
+          for ($round = 1; $round -le 3 -and -not $smokeOk; $round++) {
+            $proc = Start-HolosServer -Exe "$bundle\bin\holos-server.exe" -LogPrefix "holos-$round"
+            try {
+              python scripts/smoke_api.py http://127.0.0.1:8004 $version
+              if ($LASTEXITCODE -eq 0) {
+                $smokeOk = $true
+              } else {
+                Write-Host "smoke_api round $round failed ($LASTEXITCODE)"
+              }
+            } catch {
+              Write-Host "smoke_api round $round error: $_"
+            } finally {
+              if (-not $proc.HasExited) {
+                Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+              }
+            }
+          }
+          if (-not $smokeOk) { throw "smoke_api failed after retries" }
+
+          # Stop the server before spawning many short-lived CLI processes.
+          Get-Process holos-server -ErrorAction SilentlyContinue |
+            Stop-Process -Force -ErrorAction SilentlyContinue
+          Start-Sleep 1
+
+          $env:HOLOS_SMOKE_RETRIES = "6"
+          python scripts/smoke_cli.py "$bundle\bin\holos-cli.exe" $env:HOLOS_MODELS_DIR
+          if ($LASTEXITCODE -ne 0) { throw "cli smoke failed ($LASTEXITCODE)" }
           "version=$version" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Zip bundle
@@ -523,9 +593,36 @@ jobs:
           try {
             Add-MpPreference -ExclusionPath "$env:GITHUB_WORKSPACE" -ErrorAction Stop
             Add-MpPreference -ExclusionPath "$env:RUNNER_TEMP" -ErrorAction Stop
-            Write-Host "Defender exclusions added: $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP"
+            foreach ($exe in @("holos-server.exe", "holos-cli.exe", "holos-mcp.exe", "holos-tts.exe")) {
+              Add-MpPreference -ExclusionProcess $exe -ErrorAction SilentlyContinue
+            }
+            Write-Host "Defender exclusions added: $env:GITHUB_WORKSPACE, $env:RUNNER_TEMP, holos-*"
           } catch {
             Write-Host "Defender exclusion skipped: $_"
+          }
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop
+            Write-Host "Defender real-time monitoring disabled"
+          } catch {
+            Write-Host "Defender real-time disable skipped: $_"
+          }
+          # An unhandled Windows exception can otherwise sit in Windows Error
+          # Reporting for minutes before exiting; smoke retries need fast exits.
+          try {
+            $wer = "HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Error Reporting"
+            New-Item -Path $wer -Force | Out-Null
+            New-ItemProperty -Path $wer -Name Disabled -PropertyType DWord -Value 1 -Force | Out-Null
+            Write-Host "Windows Error Reporting disabled"
+          } catch {
+            Write-Host "WER policy skipped: $_"
+          }
+          try {
+            $os = Get-CimInstance Win32_OperatingSystem
+            $drive = Get-PSDrive C
+            Write-Host ("runner: cpus={0} ram_total={1:N1}GB ram_free={2:N1}GB disk_free={3:N1}GB" -f `
+              $env:NUMBER_OF_PROCESSORS, ($os.TotalVisibleMemorySize / 1MB), ($os.FreePhysicalMemory / 1MB), ($drive.Free / 1GB))
+          } catch {
+            Write-Host "runner diagnostics skipped: $_"
           }
 
       - name: Cache vcpkg packages

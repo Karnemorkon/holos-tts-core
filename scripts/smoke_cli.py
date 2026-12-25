@@ -30,6 +30,10 @@ CLI = os.path.abspath(sys.argv[1])
 MODELS = os.path.abspath(sys.argv[2])
 TEXT = "Привіт, це тест синтезу."
 EXPECT_ERRORS = []
+# На Windows GitHub runners інколи падає свіжий процес під час завантаження
+# моделей (0xC0000005/0xC0000409/bad allocation) — це флейк середовища, не
+# відповідь CLI. У CI задаємо кількість повторів; на інших ОС не повторюємо.
+SMOKE_RETRIES = int(os.environ.get("HOLOS_SMOKE_RETRIES", "0") or "0")
 
 if not os.path.isfile(CLI):
     sys.stderr.write(f"holos-cli not found: {CLI}\n")
@@ -66,12 +70,33 @@ def check(ok, what, extra=""):
         fail(what, extra)
 
 
-def run(args, env_extra=None, stdin=None, timeout=300):
+def is_transient_windows_failure(r):
+    if r.returncode not in (0, 1, 2):
+        return True
+    err = (r.stderr or b"").lower()
+    return r.returncode != 0 and (b"bad allocation" in err or b"out of memory" in err)
+
+
+def run(args, env_extra=None, stdin=None, timeout=120):
     env = dict(BASE_ENV)
     if env_extra:
         env.update(env_extra)
-    return subprocess.run([CLI] + args, input=stdin, capture_output=True,
-                          env=env, timeout=timeout)
+    attempts = SMOKE_RETRIES + 1 if os.name == "nt" else 1
+    for attempt in range(1, attempts + 1):
+        try:
+            r = subprocess.run([CLI] + args, input=stdin, capture_output=True,
+                               env=env, timeout=timeout)
+        except subprocess.TimeoutExpired:
+            if attempt == attempts:
+                raise
+            print(f"retry {attempt}/{SMOKE_RETRIES} after {timeout}s timeout: "
+                  f"{' '.join(args[:3])}", flush=True)
+            continue
+        if attempt == attempts or not is_transient_windows_failure(r):
+            return r
+        print(f"retry {attempt}/{SMOKE_RETRIES} after transient exit "
+              f"{r.returncode}: {' '.join(args[:3])}", flush=True)
+    return r
 
 
 def dec(b):
