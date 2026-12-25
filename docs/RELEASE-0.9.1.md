@@ -58,7 +58,9 @@ holos-cli delete-voice --name "Мій голос"
 - Сім інструментів: `synthesize`, `synthesize_dialogue`, `list_voices`,
   `clone_voice`, `delete_voice`, `verbalize`, `info`.
 - Версії протоколу: `2026-07-28` (типова), `2025-11-25`, `2025-06-18`,
-  `2025-03-26`, `2024-11-05`.
+  `2025-03-26`, `2024-11-05`; кожен результат має `resultType: "complete"`,
+  а `server/discover`/`tools/list` — ще `ttlMs` і `cacheScope` (сумісність із
+  клієнтами ревізії `2026-07-28`, зокрема OpenCode V2).
 - Нотифікації → `202 Accepted` без тіла; невідомий метод → `-32601`;
   помилки інструментів повертаються як `isError: true`; невідомий tool → `-32602`.
 - `mode`/`auto_verbalize` строго `neural|rule|off` (плюс legacy bool/int для

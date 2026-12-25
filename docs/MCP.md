@@ -53,8 +53,12 @@
 |---|---|
 | `initialize` | `protocolVersion`, `capabilities.tools`, `serverInfo`, `instructions` |
 | `ping` | порожній обʼєкт `{}` |
-| `server/discover` | `resultType: "complete"`, `supportedVersions`, `capabilities.tools`, `_meta["io.modelcontextprotocol/serverInfo"]`, `instructions` |
-| `tools/list` | `{"tools":[...]}` — 7 інструментів (нижче) |
+| `server/discover` | `resultType: "complete"`, `ttlMs: 0`, `cacheScope: "private"`, `supportedVersions`, `capabilities.tools`, `_meta["io.modelcontextprotocol/serverInfo"]`, `instructions` |
+| `tools/list` | `resultType: "complete"`, `ttlMs: 0`, `cacheScope: "private"`, `tools: [...]` — 7 інструментів (нижче) |
+
+Кожен успішний результат (включно з `initialize`, `tools/call` і `ping`) містить
+`resultType: "complete"` згідно з ревізією `2026-07-28`; старіші клієнти
+ігнорують це поле.
 | `tools/call` | `params: {name, arguments?}` → результат інструмента |
 | нотифікації | `202` без тіла |
 

@@ -143,12 +143,18 @@ status, body = request_raw("/mcp", json.dumps(
     {"jsonrpc": "2.0", "method": "notifications/initialized"}).encode("utf-8"),
     {"Content-Type": "application/json"})
 assert status == 202 and body == b"", (status, body)
-tools = mcp_rpc("tools/list", {}, id=2)["result"]["tools"]
+discover = mcp_rpc("server/discover", {}, id=20)["result"]
+assert discover.get("resultType") == "complete", discover
+assert discover.get("ttlMs") == 0 and discover.get("cacheScope") in ("public", "private"), discover
+tools_res = mcp_rpc("tools/list", {}, id=2)["result"]
+assert tools_res.get("resultType") == "complete", tools_res
+assert tools_res.get("ttlMs") == 0 and tools_res.get("cacheScope") in ("public", "private"), tools_res
+tools = tools_res["tools"]
 tool_names = {t["name"] for t in tools}
 assert tool_names == {"synthesize", "synthesize_dialogue", "list_voices",
                       "clone_voice", "delete_voice", "verbalize", "info"}, tool_names
 info_r = mcp_tool("info", {}, id=3)
-assert not info_r.get("isError"), info_r
+assert not info_r.get("isError") and info_r.get("resultType") == "complete", info_r
 info_m = mcp_meta(info_r)
 assert info_m["version"] == h.get("version"), info_m
 assert info_m["provider"] == h.get("provider"), (info_m["provider"], h.get("provider"))

@@ -29,10 +29,15 @@ const char* kSupportedVersions[] = {
 constexpr const char* kLatestVersion = "2026-07-28";
 
 Json::Value json_rpc_result(const Json::Value& id, const Json::Value& result) {
+    // MCP 2026-07-28: кожен результат має містити resultType. Старіші ревізії
+    // ігнорують зайве поле, тож одна форма підходить для всіх версій.
+    Json::Value out = result;
+    if (!out.isObject()) out = Json::Value(Json::objectValue);
+    out["resultType"] = "complete";
     Json::Value j;
     j["jsonrpc"] = "2.0";
     j["id"] = id;
-    j["result"] = result;
+    j["result"] = out;
     return j;
 }
 
@@ -565,6 +570,8 @@ Json::Value handle_tools_call(Pipeline& pipeline, const Json::Value& params, con
 Json::Value discover_result(const Options& opt) {
     Json::Value r;
     r["resultType"] = "complete";
+    r["ttlMs"] = 0;
+    r["cacheScope"] = "private";
     r["supportedVersions"] = Json::Value(Json::arrayValue);
     for (const char* v : kSupportedVersions) r["supportedVersions"].append(v);
     Json::Value caps;
@@ -660,6 +667,8 @@ HttpResponsePtr handle_http(const HttpRequestPtr& req, Pipeline& pipeline, const
     }
     if (method == "tools/list") {
         Json::Value result;
+        result["ttlMs"] = 0;
+        result["cacheScope"] = "private";
         result["tools"] = tool_definitions();
         return json_response(json_rpc_result(id, result));
     }
