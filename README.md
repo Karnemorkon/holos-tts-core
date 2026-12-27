@@ -35,7 +35,7 @@
   Каталог голосів — [Morkon/holos-voices-uk-cc0](https://huggingface.co/datasets/Morkon/holos-voices-uk-cc0);
   міграція зі старих `Speaker_*` — [docs/MIGRATION.md](docs/MIGRATION.md).
 - **Нативний C++20**: Drogon HTTP/WS + ONNX Runtime; без Python, PyTorch і Gradio у рантаймі.
-- **Автовербалізація**: `neural` (`lilnormalizer-uk` v10: 3 FP32 ONNX-графи + детерміновані
+- **Автовербалізація**: `neural` (`lilnormalizer-uk` v10: 2 FP32 + INT8 `decoder_step` + детерміновані
   guardrails, типово), `rule` (C++ регулярки) або `off`; legacy Gemma-3-270M int8
   лишається для відкату;
   наголос — контекстний `lilstressor-uk` INT8 (22,4 МБ, Apache-2.0; 97,75% на
@@ -190,7 +190,8 @@ python3 scripts/download_models.py --out models
   [huggingface.co/patriotyk/HolosTTS](https://huggingface.co/patriotyk/HolosTTS).
   Сервіс завантажує дзеркало ваг з [Morkon/holos-native-models](https://huggingface.co/Morkon/holos-native-models).
 - **Вербалізація**: `verbalizer/lilnormalizer-uk` — [skypro1111/lilnormalizer-uk](https://huggingface.co/skypro1111/lilnormalizer-uk)
-  v10 (3 FP32 ONNX-графи, 12.7M параметрів); ваги під Apache-2.0, C++ інтеграція — MIT.
+  v10 (2 FP32 + INT8 `decoder_step`, 12.7M параметрів); ваги під Apache-2.0
+  (`NOTICE.md` для INT8-похідної), C++ інтеграція — MIT.
   Legacy `verbalizer/gemma-int8` — квантована похідна Gemma 3 270M
   (© Google, [Gemma Terms of Use](https://ai.google.dev/gemma/terms)) та
   [skypro1111/gemma-3-270m-uk-verbalizer](https://huggingface.co/skypro1111/gemma-3-270m-uk-verbalizer);

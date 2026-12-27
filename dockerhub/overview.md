@@ -21,7 +21,7 @@ and **English transliteration**. Current release: **0.9.2**.
   (see [Morkon/holos-voices-uk-cc0](https://huggingface.co/datasets/Morkon/holos-voices-uk-cc0))
 - **Voice cloning** from a WAV sample (ONNX voice encoder)
 - **INT8 ONNX generator** on CPU — no GPU required, x86-64 and ARM64
-- **Automatic verbalization**: `lilnormalizer-uk` v10 (3 FP32 ONNX graphs, default), legacy Gemma-3-270M int8, C++ rules (`rule`), or `off`
+- **Automatic verbalization**: `lilnormalizer-uk` v10 (2 FP32 + 1 INT8 ONNX graph, default), legacy Gemma-3-270M int8, C++ rules (`rule`), or `off`
 - **Stress accentuation**: contextual `lilstressor-uk` INT8 ONNX (22.4 MB, Apache-2.0) for
   homonyms/OOV with `stress.trie` + `accentor-lite` fallback — **97.75% accuracy** on
   `uk-stressbench` dev500 (vs 84.27% for the legacy chain); manual `+`/U+0301 and

@@ -13,7 +13,7 @@ fp32/legacy/CT2-бекапи вантажаться лише за потреби
 | Каталог голосів (17 CC0) | датасет `holos-voices-uk-cc0/onnx/voices.npz` | пресети голосів |
 | TTS ONNX int8 + vocab (legacy) | `tts/` | генерація аудіо одним графом; `voices.json` генерується з датасету |
 | Voice encoder ONNX int8 (80 МБ) | `tts/voice_encoder.onnx` | клонування голосу (24 кГц → 256-dim) |
-| Neural verbalizer `lilnormalizer-uk` v10 (дефолт) | `verbalizer/lilnormalizer-uk/` | цифри→слова/дати/роки (3 FP32 ONNX-графи, KV-cache, guardrails) |
+| Neural verbalizer `lilnormalizer-uk` v10 (дефолт, ~34,9 МБ) | `verbalizer/lilnormalizer-uk/` | цифри→слова/дати/роки (2 FP32 + INT8 `decoder_step`, KV-cache, guardrails) |
 | Neural verbalizer Gemma-3-270M int8 (legacy) | `verbalizer/gemma-int8/` | відкат, `--with-gemma` |
 | Neural verbalizer M2M100 int8 (legacy) | `verbalizer/onnx-int8/` | відкат, `--with-m2m100` |
 | Neural verbalizer CT2 int8 (legacy) | `verbalizer/ct2-int8/` | той самий, CTranslate2 |
@@ -113,8 +113,13 @@ holos-onnx/
 MIT. Вбудовані голоси — **CC0-1.0**, датасет
 [Morkon/holos-voices-uk-cc0](https://huggingface.co/datasets/Morkon/holos-voices-uk-cc0).
 Вербалізатор `lilnormalizer-uk` v10 — [skypro1111/lilnormalizer-uk](https://huggingface.co/skypro1111/lilnormalizer-uk),
-ваги під Apache-2.0 (текст ліцензії — `verbalizer/lilnormalizer-uk/LICENSE`), C++-інтеграція
-та guardrails у holos-tts-core — MIT. Legacy Gemma 3 270M — © Google,
+ваги під Apache-2.0 (текст ліцензії — `verbalizer/lilnormalizer-uk/LICENSE`);
+`decoder_step.onnx` у дзеркалі — INT8-похідна з тією ж ліцензією
+(`verbalizer/lilnormalizer-uk/LICENSE-APACHE-2.0.txt`, `NOTICE.md`), 100% паритет
+із FP32 (61/61 golden, 0/4012 розбіжностей), C++-інтеграція
+та guardrails у holos-tts-core — MIT. Відтворити квантування можна через
+`scripts/quantize_lilnormalizer.py`; для відкату на повний FP32 задайте
+`HOLOS_VERBALIZER_DIR` на каталог із FP32-вагами апстріму. Legacy Gemma 3 270M — © Google,
 [Gemma Terms of Use](https://ai.google.dev/gemma/terms); похідна —
 [skypro1111/gemma-3-270m-uk-verbalizer](https://huggingface.co/skypro1111/gemma-3-270m-uk-verbalizer).
 Legacy M2M100 — [Helsinki-NLP](https://huggingface.co/Helsinki-NLP) / [skypro1111](https://huggingface.co/skypro1111).

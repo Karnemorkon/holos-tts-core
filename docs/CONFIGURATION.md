@@ -30,7 +30,7 @@
 Примітки:
 
 - У **Docker-образі** `HOLOS_VERBALIZER_DIR` типово вказує на
-  `verbalizer/lilnormalizer-uk` (`lilnormalizer-uk` v10, 3 FP32 ONNX-графи). Якщо цих
+  `verbalizer/lilnormalizer-uk` (`lilnormalizer-uk` v10, 2 FP32 + INT8 `decoder_step`). Якщо цих
   файлів немає, сервер пише warning і переходить у `rule`-режим. Legacy Gemma
   (`verbalizer/gemma-int8`, довантажується `--with-gemma`) можна увімкнути, явно
   задавши `HOLOS_VERBALIZER_DIR=/app/models/verbalizer/gemma-int8`.

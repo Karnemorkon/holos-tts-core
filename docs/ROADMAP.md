@@ -19,7 +19,7 @@
 - **M10** ✅ портативні збірки без Docker: Linux x64 AppImage (Tauri GUI) +
   tar.gz, Windows x64 NSIS/zip; усі довантажують моделі при першому запуску;
   смоук у CI перед релізом
-- **M11** ✅ `lilnormalizer-uk` v10 (3 FP32 ONNX-графи + guardrails) замінив Gemma
+- **M11** ✅ `lilnormalizer-uk` v10 (нині 2 FP32 + INT8 `decoder_step`, + guardrails) замінив Gemma
   за замовчуванням: C++ порт (`encoder`/`spans`/`decoder_step`, char-vocab,
   CRF Viterbi, KV-кеш), golden 61/61; модель у дзеркалі
   (`verbalizer/lilnormalizer-uk/`), оновлені Docker/portable/AppImage/desktop і

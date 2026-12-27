@@ -9,7 +9,7 @@ namespace holos {
 
 // Neural verbalizer: legacy M2M100 (ONNX int8) + SentencePiece.
 // Основні backend'и обираються фабрикою make_neural_verbalizer:
-// lilnormalizer-uk (3 ONNX-графи) або legacy Gemma (model.onnx).
+// lilnormalizer-uk (2 FP32 + 1 INT8 ONNX-граф) або legacy Gemma (model.onnx).
 // Потрібні файли в model_dir: encoder_model_quantized.onnx,
 // decoder_model_quantized.onnx, decoder_with_past_model_quantized.onnx,
 // sentencepiece.bpe.model, verbalizer_config.json.
@@ -32,7 +32,7 @@ private:
 };
 
 // Фабрика: обирає backend за вмістом model_dir:
-//   encoder/spans/decoder_step/config -> lilnormalizer-uk (3 ONNX-графи)
+//   encoder/spans/decoder_step/config -> lilnormalizer-uk (INT8 decoder_step)
 //   model.onnx + tokenizer.model      -> Gemma (decoder-only, KV-кеш)
 //   encoder/decoder onnx + sentencepiece -> M2M100 legacy
 // nullptr, якщо model_dir порожній або моделі не завантажились.

@@ -28,10 +28,16 @@ rule-only ≈ 8 с.
 - RSS (таблиця вище, legacy Gemma): **1.07 ГБ**; rule-only (`HOLOS_VERBALIZER_DIR=""`)
   **468 МБ**; з `lilnormalizer-uk` — **~0.6 ГБ** (rule + ~112 МБ вербалізатор).
   Клонування додає пік +~0.85 ГБ під час енролменту (звільняється після).
-- Вербалізатор `lilnormalizer-uk` v10 (типово): 3 FP32 ONNX-графи, 52 МБ; C++ порт на
-  Xeon 4 потоки — ~109 мс/виклик (230 викликів за 25.0 с), cold start ~0.95 с,
-  max RSS ~112 МБ (лише verbalizer); Python-референс — median 128.5 мс (4 потоки),
-  198.7 мс (1 потік), RSS ~135 МБ; golden 61/61.
+- Вербалізатор `lilnormalizer-uk` v10 (типово): 2 FP32 (`encoder`, `spans`) +
+  INT8 `decoder_step`, ~34,9 МБ (було 52 МБ із трьома FP32). C++ порт на
+  Xeon 4 потоки — ~109 мс/виклик у FP32-конфігурації (230 викликів за 25.0 с),
+  cold start ~0.95 с, max RSS ~112 МБ (лише verbalizer); Python-референс —
+  median 128.5 мс (4 потоки), 198.7 мс (1 потік), RSS ~135 МБ; golden 61/61.
+  INT8 `decoder_step` (`QUInt8`, dynamic, `MatMulConstBOnly=True`) дав **0/4012**
+  exact-string розбіжностей із FP32 на корпусі з `eval/adversarial_probes.txt`
+  і `splits/test.jsonl` + 61/61 golden. Коректного порівняльного бенчмарку
+  швидкості INT8 vs FP32 не проводилось (випадкові однопоточні виміри на CPU
+  без AVX2/VNNI не є репрезентативними).
 - Legacy Gemma-3-270M-uk (ONNX int8, MatMul-only QInt8) свого часу замінив
   M2M100-418M: диск **764 → 226 МБ**, RSS **1.65 → 1.07 ГБ**, cold start vb
   **~4.6 → ~2.4 с**, golden 46/46 vs Python-референс. Gemma і M2M100 лишаються в

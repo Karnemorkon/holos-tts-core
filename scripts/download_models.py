@@ -12,7 +12,7 @@ Default format is the multi-stage `holos-onnx` bundle:
   models/stress/lilstressor-int8/...   (контекстна модель наголосів, INT8, ~22.4 МБ)
   models/accentor-lite.onnx            (legacy fallback)
   models/voice_encoder.onnx
-  models/verbalizer/lilnormalizer-uk/...
+  models/verbalizer/lilnormalizer-uk/...   (2 FP32 + INT8 decoder_step, ~34.9 МБ)
 
 Legacy single-graph layout (`--format legacy`):
   models/holos_cpu_int8.onnx
@@ -27,10 +27,12 @@ install starts with `verbalizer: "neural+rule"`. Legacy Gemma and M2M100
 verbalizers stay in the repo for rollback (--with-gemma / --with-m2m100).
 
 Verification is enabled by default: the bundle `SHA256SUMS` is checked (the
-voices.npz line is rewritten after the catalog refresh), and the voice catalog
-is validated (17 unique names, 256 finite float32 values each) in both
-`voices.npz` and legacy `voices.json`. Use --no-verify to skip, or
---verify-only to check an existing directory without downloading anything.
+voices.npz line is rewritten after the catalog refresh), the INT8 SHA-256 digests
+of `lilstressor-int8/model.onnx` and `lilnormalizer-uk/decoder_step.onnx` are
+checked against their `config.json`, and the voice catalog is validated (17
+unique names, 256 finite float32 values each) in both `voices.npz` and legacy
+`voices.json`. Use --no-verify to skip, or --verify-only to check an existing
+directory without downloading anything.
 
 Usage:
   python3 scripts/download_models.py [--out DIR] [--repo REPO]
@@ -343,6 +345,28 @@ def verify_lilstressor(out: str) -> None:
     print(f"  OK {model}: INT8 lilstressor-uk, {os.path.getsize(model) / 1048576:.2f} MB")
 
 
+def verify_lilnormalizer(out: str) -> None:
+    """Check the INT8 decoder_step of lilnormalizer-uk against config.json."""
+    d = os.path.join(out, "verbalizer", "lilnormalizer-uk")
+    model = os.path.join(d, "decoder_step.onnx")
+    cfg_path = os.path.join(d, "config.json")
+    if not os.path.isfile(model) or not os.path.isfile(cfg_path):
+        return  # verbose rollback layout without the default verbalizer
+    with open(cfg_path, encoding="utf-8") as f:
+        cfg = json.load(f)
+    expected = cfg.get("quantized_decoder_sha256", "")
+    if not expected:
+        raise ValueError(f"{cfg_path}: missing quantized_decoder_sha256")
+    actual = sha256_file(model)
+    if actual != expected.lower():
+        raise ValueError(f"{model}: SHA256 mismatch (expected {expected}, got {actual})")
+    size = cfg.get("quantized_decoder_bytes")
+    if size and os.path.getsize(model) != size:
+        raise ValueError(f"{model}: size mismatch (expected {size}, got {os.path.getsize(model)})")
+    print(f"  OK {model}: INT8 lilnormalizer-uk decoder_step, "
+          f"{os.path.getsize(model) / 1048576:.2f} MB")
+
+
 def verify_layout(out: str, fmt: str, with_lilstressor: bool = True) -> None:
     print("Verifying model files ...")
     if fmt == "bundle":
@@ -352,6 +376,7 @@ def verify_layout(out: str, fmt: str, with_lilstressor: bool = True) -> None:
     voices_json = os.path.join(out, "voices.json")
     if os.path.isfile(voices_json):
         verify_voices_json(voices_json)
+    verify_lilnormalizer(out)
     if with_lilstressor:
         verify_lilstressor(out)
 
