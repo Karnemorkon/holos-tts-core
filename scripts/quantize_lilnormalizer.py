@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Reproduce the INT8 derivative of lilnormalizer-uk v10 ONNX graphs.
 
-By default only `decoder_step.onnx` is quantized — this variant has 100%
-exact-string parity with FP32 (61/61 golden, 0/4012 on adversarial + test corpus)
-and reduces the 3-graph bundle from 52.15 MB to 34.81 MB.
+By default all 3 graphs are quantized (`QUInt8`, dynamic, per_tensor,
+`MatMulConstBOnly=True`): 52.15 -> 13.36 MB, 61/61 golden and 6/4012 (0.150%)
+exact-string differences vs FP32 on adversarial probes + upstream test split.
+This is the default `verbalizer/lilnormalizer-uk/` layout in our model mirror.
+
+`--parity` quantizes only `decoder_step.onnx` (34.81 MB, 0/4012 differences),
+matching `verbalizer/lilnormalizer-uk-parity/`.
 
 Usage:
   pip install onnx onnxruntime
-  python3 scripts/quantize_lilnormalizer.py --src /path/to/lilnormalizer-uk \
-      --out /path/to/out
+  python3 scripts/quantize_lilnormalizer.py --src /path/to/upstream/onnx \
+      --out /path/to/out [--parity]
 
 Requires onnx>=1.17 and onnxruntime>=1.31; the C++ runtime needs only
 onnxruntime (no Python).
@@ -42,14 +46,14 @@ def main() -> int:
         return 2
 
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--src", required=True, help="FP32 lilnormalizer-uk v10 dir")
+    ap.add_argument("--src", required=True, help="FP32 lilnormalizer-uk v10 onnx/ dir")
     ap.add_argument("--out", required=True, help="Output dir for quantized graphs")
-    ap.add_argument("--all", action="store_true",
-                    help="Quantize all 3 graphs (smaller, but 0.15% text diffs)")
+    ap.add_argument("--parity", action="store_true",
+                    help="quantize only decoder_step.onnx (0/4012 diffs, 34.8 MB)")
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
-    targets = GRAPHS if args.all else ("decoder_step.onnx",)
+    targets = ("decoder_step.onnx",) if args.parity else GRAPHS
     for name in targets:
         src = os.path.join(args.src, name)
         dst = os.path.join(args.out, name)
@@ -73,14 +77,16 @@ def main() -> int:
     if os.path.isfile(cfg_path):
         with open(cfg_path, encoding="utf-8") as f:
             cfg = json.load(f)
-        dec = os.path.join(args.out, "decoder_step.onnx")
-        cfg["source_decoder_sha256"] = sha256_file(os.path.join(args.src, "decoder_step.onnx"))
-        cfg["source_decoder_bytes"] = os.path.getsize(os.path.join(args.src, "decoder_step.onnx"))
-        cfg["quantized_decoder_sha256"] = sha256_file(dec)
-        cfg["quantized_decoder_bytes"] = os.path.getsize(dec)
+        for name in targets:
+            stem = name[:-len(".onnx")]
+            cfg[f"quantized_{stem}_sha256"] = sha256_file(os.path.join(args.out, name))
+            cfg[f"quantized_{stem}_bytes"] = os.path.getsize(os.path.join(args.out, name))
         cfg["quantization"] = ("onnxruntime.quantization.quantize_dynamic, QUInt8, "
                                "per_channel=False, MatMulConstBOnly=True "
-                               + ("(all 3 graphs)" if args.all else "(decoder_step.onnx only)"))
+                               + ("(decoder_step.onnx only)" if args.parity else "(all 3 graphs)"))
+        cfg["parity"] = ("61/61 golden; 0/4012 exact-string differences vs FP32"
+                         if args.parity else
+                         "61/61 golden; 6/4012 (0.150%) exact-string differences vs FP32")
         with open(cfg_path, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
             f.write("\n")

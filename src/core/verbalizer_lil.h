@@ -7,7 +7,7 @@
 
 namespace holos {
 
-// lilnormalizer-uk (12.7M params, 2 FP32 + 1 INT8 ONNX graph) — нейронний
+// lilnormalizer-uk (12.7M params, 3 INT8 ONNX graphs) — нейронний
 // вербалізатор для української мови. Потрібні файли в model_dir:
 //   config.json, encoder.onnx, spans.onnx, decoder_step.onnx
 //

@@ -758,7 +758,7 @@ std::string NeuralVerbalizer::verbalize(const std::string& text) {
 
 std::unique_ptr<NeuralVerbalizerBase> make_neural_verbalizer(const std::string& model_dir) {
     if (model_dir.empty()) return nullptr;
-    // lilnormalizer-uk (2 FP32 + 1 INT8 ONNX-граф + config.json) — основний український
+    // lilnormalizer-uk (3 INT8 ONNX-графи + config.json) — основний український
     // вербалізатор; Gemma лишається для відкату, M2M100 — legacy.
     if (file_exists(path_join(model_dir, "encoder.onnx")) &&
         file_exists(path_join(model_dir, "spans.onnx")) &&

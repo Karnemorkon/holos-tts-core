@@ -12,7 +12,7 @@ Default format is the multi-stage `holos-onnx` bundle:
   models/stress/lilstressor-int8/...   (контекстна модель наголосів, INT8, ~22.4 МБ)
   models/accentor-lite.onnx            (legacy fallback)
   models/voice_encoder.onnx
-  models/verbalizer/lilnormalizer-uk/...   (2 FP32 + INT8 decoder_step, ~34.9 МБ)
+  models/verbalizer/lilnormalizer-uk/...   (3 INT8 ONNX-графи, ~13.4 МБ)
 
 Legacy single-graph layout (`--format legacy`):
   models/holos_cpu_int8.onnx
@@ -22,21 +22,25 @@ Legacy single-graph layout (`--format legacy`):
 
 Only files missing locally are fetched (adding a new model to the repo does
 not re-download the rest); --force re-downloads everything. The default bundle
-includes the lilnormalizer-uk verbalizer (3 ONNX graphs, v10), so a clean
-install starts with `verbalizer: "neural+rule"`. Legacy Gemma and M2M100
-verbalizers stay in the repo for rollback (--with-gemma / --with-m2m100).
+includes the lilnormalizer-uk verbalizer (3 INT8 ONNX graphs, v10, ~13.4 MB),
+so a clean install starts with `verbalizer: "neural+rule"`. The 100%-parity
+variant (2 FP32 + INT8 decoder, ~34.9 MB) is opt-in via
+`--with-lilnormalizer-parity`; legacy Gemma and M2M100 verbalizers stay in the
+repo for rollback (--with-gemma / --with-m2m100).
 
 Verification is enabled by default: the bundle `SHA256SUMS` is checked (the
 voices.npz line is rewritten after the catalog refresh), the INT8 SHA-256 digests
-of `lilstressor-int8/model.onnx` and `lilnormalizer-uk/decoder_step.onnx` are
-checked against their `config.json`, and the voice catalog is validated (17
+of `lilstressor-int8/model.onnx` and all quantized graphs in
+`lilnormalizer-uk/` (and `-parity/`, if present) are checked against their
+`config.json`, and the voice catalog is validated (17
 unique names, 256 finite float32 values each) in both `voices.npz` and legacy
 `voices.json`. Use --no-verify to skip, or --verify-only to check an existing
 directory without downloading anything.
 
 Usage:
   python3 scripts/download_models.py [--out DIR] [--repo REPO]
-      [--format legacy|bundle] [--force] [--no-lilstressor] [--with-gemma] [--with-m2m100]
+      [--format legacy|bundle] [--force] [--no-lilstressor] [--with-lilnormalizer-parity]
+      [--with-gemma] [--with-m2m100]
       [--voices-url URL] [--verify | --no-verify] [--verify-only]
 
 Requires: pip install huggingface_hub (not needed for --verify-only).
@@ -82,6 +86,9 @@ TREE_PREFIXES = {
     "verbalizer/lilnormalizer-uk": "verbalizer/lilnormalizer-uk",
     "stress/lilstressor-int8": "stress/lilstressor-int8",
 }
+
+# 100%-parity lilnormalizer variant (2 FP32 + INT8 decoder): opt-in
+PARITY_PREFIX = {"verbalizer/lilnormalizer-uk-parity": "verbalizer/lilnormalizer-uk-parity"}
 
 # Legacy Gemma verbalizer (rollback / A-B): --with-gemma
 GEMMA_PREFIX = {"verbalizer/gemma-int8": "verbalizer/gemma-int8"}
@@ -345,26 +352,37 @@ def verify_lilstressor(out: str) -> None:
     print(f"  OK {model}: INT8 lilstressor-uk, {os.path.getsize(model) / 1048576:.2f} MB")
 
 
-def verify_lilnormalizer(out: str) -> None:
-    """Check the INT8 decoder_step of lilnormalizer-uk against config.json."""
-    d = os.path.join(out, "verbalizer", "lilnormalizer-uk")
-    model = os.path.join(d, "decoder_step.onnx")
+def verify_lilnormalizer_dir(d: str) -> None:
+    """Check every quantized graph in a lilnormalizer-uk dir against config.json."""
     cfg_path = os.path.join(d, "config.json")
-    if not os.path.isfile(model) or not os.path.isfile(cfg_path):
-        return  # verbose rollback layout without the default verbalizer
+    if not os.path.isfile(cfg_path):
+        return  # rollback layout without this verbalizer
     with open(cfg_path, encoding="utf-8") as f:
         cfg = json.load(f)
-    expected = cfg.get("quantized_decoder_sha256", "")
-    if not expected:
-        raise ValueError(f"{cfg_path}: missing quantized_decoder_sha256")
-    actual = sha256_file(model)
-    if actual != expected.lower():
-        raise ValueError(f"{model}: SHA256 mismatch (expected {expected}, got {actual})")
-    size = cfg.get("quantized_decoder_bytes")
-    if size and os.path.getsize(model) != size:
-        raise ValueError(f"{model}: size mismatch (expected {size}, got {os.path.getsize(model)})")
-    print(f"  OK {model}: INT8 lilnormalizer-uk decoder_step, "
-          f"{os.path.getsize(model) / 1048576:.2f} MB")
+    entries = [(k[len("quantized_"):-len("_sha256")], v)
+               for k, v in cfg.items()
+               if k.startswith("quantized_") and k.endswith("_sha256")]
+    if not entries:
+        raise ValueError(f"{cfg_path}: missing quantized_*_sha256 entries")
+    for stem, expected in entries:
+        # Older parity configs name decoder_step as "decoder".
+        fname = "decoder_step.onnx" if stem == "decoder" else stem + ".onnx"
+        model = os.path.join(d, fname)
+        if not os.path.isfile(model):
+            raise FileNotFoundError(f"missing quantized graph: {model}")
+        actual = sha256_file(model)
+        if actual != str(expected).lower():
+            raise ValueError(f"{model}: SHA256 mismatch (expected {expected}, got {actual})")
+        size = cfg.get(f"quantized_{stem}_bytes")
+        if size and os.path.getsize(model) != size:
+            raise ValueError(f"{model}: size mismatch (expected {size}, got {os.path.getsize(model)})")
+        print(f"  OK {model}: INT8 lilnormalizer-uk {stem}, "
+              f"{os.path.getsize(model) / 1048576:.2f} MB")
+
+
+def verify_lilnormalizer(out: str) -> None:
+    verify_lilnormalizer_dir(os.path.join(out, "verbalizer", "lilnormalizer-uk"))
+    verify_lilnormalizer_dir(os.path.join(out, "verbalizer", "lilnormalizer-uk-parity"))
 
 
 def verify_layout(out: str, fmt: str, with_lilstressor: bool = True) -> None:
@@ -403,6 +421,9 @@ def main() -> int:
     ap.add_argument("--token", default=os.environ.get("HF_TOKEN", ""))
     ap.add_argument("--force", action="store_true",
                     help="re-download even if models are already present")
+    ap.add_argument("--with-lilnormalizer-parity", action="store_true",
+                    help="also download 100%%-parity lilnormalizer-uk variant "
+                         "(verbalizer/lilnormalizer-uk-parity, ~34.9 MB)")
     ap.add_argument("--with-gemma", action="store_true",
                     help="also download legacy Gemma verbalizer (verbalizer/gemma-int8)")
     ap.add_argument("--with-m2m100", action="store_true",
@@ -439,6 +460,8 @@ def main() -> int:
 
     if args.no_lilstressor:
         tree_prefixes.pop("stress/lilstressor-int8", None)
+    if args.with_lilnormalizer_parity:
+        tree_prefixes.update(PARITY_PREFIX)
     if args.with_gemma:
         tree_prefixes.update(GEMMA_PREFIX)
     if args.with_m2m100:
