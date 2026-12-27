@@ -4,7 +4,7 @@
 **[Morkon/holos-native-models](https://huggingface.co/Morkon/holos-native-models)**,
 каталог голосів — в окремому датасеті
 **[Morkon/holos-voices-uk-cc0](https://huggingface.co/datasets/Morkon/holos-voices-uk-cc0)**
-(токен не потрібен). Повний репозиторій ваг ~1.8 ГБ, типовий набір — ~0.6 ГБ;
+(токен не потрібен). Повний репозиторій ваг ~1.8 ГБ, типовий набір — ~0.7 ГБ;
 fp32/legacy/CT2-бекапи вантажаться лише за потреби.
 
 | Компонент | Шлях у репо | Застосунок |

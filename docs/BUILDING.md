@@ -37,11 +37,16 @@ ctest --test-dir build -R "verbalizer_lil|verbalizer_neural|gemma_prep|verbalize
 # voice encoder (клонування; cos ≥0.995 vs Python ORT)
 cmake -S . -B build -DHOLOS_TEST_VOICE_ENCODER=/path/to/voice_encoder.onnx
 ctest --test-dir build -R "voice_encoder|audio_io|custom_voices"
+
+# контекстний наголос lilstressor-uk INT8 (C++ ORT vs Python ORT, 500/500 речень)
+# HOLOS_TEST_TRIE додатково перевіряє пріоритет stress_user.txt та ручного U+0301
+HOLOS_TEST_LILSTRESSOR=/path/to/stress/lilstressor-int8 \
+HOLOS_TEST_TRIE=/path/to/stress.trie \
+  ctest --test-dir build -R lilstressor_golden --output-on-failure
 ```
 
-Повний ctest — 93 тести (включно з `test_cli_args`; golden-тести без моделей
-пропускаються; єдина відома невдача — upstream Drogon `CookieSameSite`, не
-повʼязана з проєктом).
+Повний `ctest` — 27 тестів (golden-тести без ваг пропускаються з кодом 77;
+усі тести, що запускаються, проходять).
 
 CI збирає конфіг `ORT=ON, SERVER=OFF`, проганяє тести без моделей. `docker.yml`
 збирає amd64+arm64, проганяє arm64-смоук і публікує маніфест лише з тегів `v*`

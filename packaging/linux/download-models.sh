@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Download the default HolosTTS model set (multi-stage holos-onnx bundle,
-# ~0.8 GB) from Hugging Face. No Python required; only curl.
+# ~0.7 GB) from Hugging Face. No Python required; only curl.
 # Already present files are skipped.
 set -euo pipefail
 

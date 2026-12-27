@@ -2,7 +2,7 @@ HolosTTS core — portable build (Windows x64, no Docker)
 =======================================================
 
 1. Extract the zip to any folder.
-2. Download models once (~0.8 GB, holos-onnx bundle): right-click download-models.ps1 ->
+2. Download models once (~0.7 GB, holos-onnx bundle): right-click download-models.ps1 ->
    "Run with PowerShell" (or: powershell -ExecutionPolicy Bypass -File download-models.ps1)
 3. Run holos-tts.bat
    The browser opens http://127.0.0.1:8004/ (synthesis + voice cloning UI).

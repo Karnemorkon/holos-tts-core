@@ -17,7 +17,7 @@
 > Current release: **0.9.2**.
 
 Нативне C++ ядро українського синтезу мовлення: один бінарник + ONNX Runtime, без Python
-у рантаймі. Перший запуск довантажує моделі (~0.8 ГБ, багатоетапний бандл
+у рантаймі. Перший запуск довантажує моделі (~0.7 ГБ, багатоетапний бандл
 `holos-onnx`) у named volume.
 
 <details>
@@ -59,7 +59,7 @@
 - **MCP-сервер**: `POST /mcp` (stateless Streamable HTTP, JSON-RPC 2.0) із 7 інструментами (`synthesize`, `synthesize_dialogue`, `list_voices`, `clone_voice`, `delete_voice`, `verbalize`, `info`) і stdio-проксі `holos-mcp` для MCP-клієнтів.
 - **Docker**: multi-arch образ ~290 МБ (amd64 + arm64), named volumes, healthcheck, ліміти CPU/RAM.
 - **Портативні збірки без Docker**: Linux x64 (AppImage з GUI, tar.gz) і Windows x64
-  (NSIS-інсталятор, zip); 93 ctest-перевірки (unit/golden + CLI).
+  (NSIS-інсталятор, zip); 27 ctest-перевірок (unit/golden + CLI).
 
 ## Швидкий старт
 
@@ -73,7 +73,7 @@ curl http://localhost:8004/healthz
 ```
 
 Ознака готовності:
-`{"status":"ok","engine":"holos-tts-core-native","version":"0.9.2","verbalizer":"neural+rule","stress":"dictionary-lilstressor","cloning":true,...}`.
+`{"status":"ok","engine":"holos-tts-core-native","version":"0.9.2","verbalizer":"neural+rule","stress":"dictionary-lilstressor","lilstressor_loaded":true,"lilstressor":"/app/models/stress/lilstressor-int8/model.onnx","cloning":true,...}`.
 
 Потрібен Docker + Compose і ≥1 ГБ RAM (`lilnormalizer-uk`-дефолт тримає ~0.6 ГБ RSS;
 legacy Gemma — ~1.1 ГБ; rule-only — ~468 МБ).
@@ -110,7 +110,7 @@ multi-arch **linux/amd64 + linux/arm64**. Публікується лише з �
 | Linux x64 | `holos-tts-core-<версія>-linux-x64.tar.gz` | glibc ≥ 2.35 (Ubuntu 22.04+) |
 | Windows x64 | `holos-tts-core-<версія>-windows-x64-setup.exe` / `-windows-x64.zip` | Windows 10/11 + VC++ 2015–2022 |
 
-Усі збірки довантажують моделі (~0.8 ГБ, бандл `holos-onnx`) при першому запуску. У Linux `tar.gz` і
+Усі збірки довантажують моделі (~0.7 ГБ, бандл `holos-onnx`) при першому запуску. У Linux `tar.gz` і
 Windows `zip` також є `bin/holos-cli` (`holos-cli.exe`) і `bin/holos-mcp` (`holos-mcp.exe`); сервер
 усіх збірок відкриває `POST /mcp`. Вимоги, DE-нюанси (GNOME/XFCE/LXQt/тайли), Wayland+NVIDIA і
 логи — [docs/PORTABLE.md](docs/PORTABLE.md).
@@ -118,7 +118,7 @@ Windows `zip` також є `bin/holos-cli` (`holos-cli.exe`) і `bin/holos-mcp`
 ## Моделі
 
 Моделі публічні: **[Morkon/holos-native-models](https://huggingface.co/Morkon/holos-native-models)**
-(повний репозиторій ~1.8 ГБ, типовий набір — ~0.6 ГБ; fp32/legacy — лише за потреби).
+(повний репозиторій ~1.8 ГБ, типовий набір — ~0.7 ГБ; fp32/legacy — лише за потреби).
 Каталог голосів — окремий датасет
 **[Morkon/holos-voices-uk-cc0](https://huggingface.co/datasets/Morkon/holos-voices-uk-cc0)**
 (runtime-підкаталоги `onnx/`, `onnx-int8/`, `mlx/`, `litert/`; 17 голосів).

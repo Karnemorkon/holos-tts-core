@@ -1,5 +1,5 @@
 # Download the default HolosTTS model set (multi-stage holos-onnx bundle,
-# ~0.8 GB) from Hugging Face.
+# ~0.7 GB) from Hugging Face.
 # Already present files are skipped.
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"

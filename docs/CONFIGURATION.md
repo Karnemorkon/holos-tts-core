@@ -8,7 +8,7 @@
 | `HOLOS_TRIE` | `$MODELS/stress.trie` | словник наголосів |
 | `HOLOS_VOCAB` | `$MODELS/vocab.json` | токенізатор |
 | `HOLOS_VOICES` | `$MODELS/voices.json` | пресети голосів для **legacy**-режиму; bundle ігнорує й читає `$HOLOS_ONNX/voices.npz` |
-| `HOLOS_ONNX` | `$MODELS/holos_cpu_int8.onnx` | TTS-модель: каталог бандла або legacy `.onnx` |
+| `HOLOS_ONNX` | `$MODELS/holos-onnx` (якщо є `holos_onnx.json`), інакше `$MODELS/holos_cpu_int8.onnx` | TTS-модель: каталог бандла або legacy `.onnx` |
 | `HOLOS_MODEL_FORMAT` | `auto` | `auto` = бандл, якщо є `holos_onnx.json`; `bundle`/`legacy` — примусово |
 | `HOLOS_ACCENTOR` | `$MODELS/accentor-lite.onnx` | нейро-фолбек наголосу |
 | `HOLOS_STRESS_USER` | `$MODELS/stress_user.txt` | словник наголосів користувача (опційний; пріоритет після ручного `+`/U+0301, вище за `lilstressor` і `stress.trie`) |
@@ -25,6 +25,7 @@
 | `HOLOS_MAX_TEXT_CHARS` | `50000` | макс. текст (Unicode code points) для стрімінгових шляхів: WS (одиночний текст і діалог), `/v1/audio/speech` з `stream: true`; `0` = без ліміту |
 | `HOLOS_MAX_NONSTREAM_CHARS` | `50000` | макс. текст для не-стрімінгових шляхів, де PCM/WAV/base64 тримається в памʼяті: `/api/synthesize`, `/api/synthesize_dialogue`, `/v1/audio/speech` без `stream`; `0` = без ліміту |
 | `HOLOS_EXPORT_DIR` | `/tmp/holos-exports` | тимчасові WAV для WS `export: true` (великі тексти в UI); TTL 6 год, очищення на старті |
+| `HOLOS_VB_DEBUG` | не задано | будь-яке значення вмикає `[vbdbg]`-логи топ-токенів нейрального вербалізатора в stderr (діагностика) |
 
 Примітки:
 
