@@ -26,13 +26,20 @@ fp32/legacy/CT2-бекапи вантажаться лише за потреби
 pip install huggingface_hub
 python3 scripts/download_models.py --out models --format bundle   # дефолт у compose
 python3 scripts/download_models.py --out models --format legacy  # старий однографовий
+# 100%-паритетний вербалізатор (+34,9 МБ): --with-lilnormalizer-parity
 # legacy Gemma (+226 МБ, для відкату): --with-gemma
 # legacy M2M100 (+~0.7 ГБ, для відкату): --with-m2m100
 # без контекстної моделі наголосу (економія 22,42 МБ): --no-lilstressor
 # примусово перезавантажити: --force
-# перевірити SHA256SUMS, lilstressor INT8 і voices.npz/voices.json: --verify-only
+# перевірити SHA256SUMS, INT8-SHA всіх графів і voices.npz/voices.json: --verify-only
 # вимкнути перевірку (не рекомендується): --no-verify
 ```
+
+Портативні завантажувачі (`packaging/linux/download-models.sh`,
+`packaging/windows/download-models.ps1`, `desktop/tauri/src-tauri/src/models.rs`)
+тягнуть ті самі INT8-ваги й ліцензії з `NOTICE.md`; перші два завжди
+перевіряють INT8 SHA-256 із `config.json` і підтримують опційний parity-варіант
+(`HOLOS_WITH_LILNORMALIZER_PARITY=1` / `-WithLilnormalizerParity`).
 
 ## Каталог голосів
 

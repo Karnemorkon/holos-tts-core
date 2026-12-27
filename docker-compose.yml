@@ -7,6 +7,7 @@
 # single-graph model is still supported via HOLOS_MODEL_FORMAT=legacy.
 #   force re-download: docker compose run --rm downloader python3 scripts/download_models.py --out models --format bundle --force
 #   legacy models:     docker compose run --rm downloader python3 scripts/download_models.py --out models --format legacy --force
+#   100%-parity lilnormalizer-uk variant (2 FP32 + INT8 decoder, ~34.9 MB): add --with-lilnormalizer-parity
 #   legacy Gemma verbalizer: add --with-gemma
 #   legacy M2M100 verbalizer: add --with-m2m100
 #   skip contextual lilstressor-uk INT8 (~23 MB): add --no-lilstressor

@@ -38,6 +38,8 @@ const FILES: &[(&str, &str)] = &[
     ("verbalizer/lilnormalizer-uk/spans.onnx", "verbalizer/lilnormalizer-uk/spans.onnx"),
     ("verbalizer/lilnormalizer-uk/decoder_step.onnx", "verbalizer/lilnormalizer-uk/decoder_step.onnx"),
     ("verbalizer/lilnormalizer-uk/LICENSE", "verbalizer/lilnormalizer-uk/LICENSE"),
+    ("verbalizer/lilnormalizer-uk/LICENSE-APACHE-2.0.txt", "verbalizer/lilnormalizer-uk/LICENSE-APACHE-2.0.txt"),
+    ("verbalizer/lilnormalizer-uk/NOTICE.md", "verbalizer/lilnormalizer-uk/NOTICE.md"),
 ];
 
 fn all_files() -> impl Iterator<Item = (&'static str, &'static str)> {

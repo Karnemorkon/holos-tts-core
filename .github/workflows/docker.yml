@@ -110,7 +110,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: models
-          key: holos-models-v5-cc0-17
+          key: holos-models-v6-int8-vb-cc0-17
 
       - name: Download models (refresh voices always)
         run: |

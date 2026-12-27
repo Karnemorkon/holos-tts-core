@@ -1,6 +1,8 @@
 # Download the default HolosTTS model set (multi-stage holos-onnx bundle,
-# ~0.7 GB) from Hugging Face.
-# Already present files are skipped.
+# ~0.7 GB; INT8 lilstressor-uk + INT8 lilnormalizer-uk v10) from Hugging Face.
+# Already present files are skipped, but INT8 SHA-256 digests from config.json
+# are always verified. Use -WithLilnormalizerParity for the 100%-parity variant.
+param([switch]$WithLilnormalizerParity)
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
@@ -33,8 +35,22 @@ $Files = @(
     @("verbalizer/lilnormalizer-uk/encoder.onnx", "verbalizer/lilnormalizer-uk/encoder.onnx"),
     @("verbalizer/lilnormalizer-uk/spans.onnx", "verbalizer/lilnormalizer-uk/spans.onnx"),
     @("verbalizer/lilnormalizer-uk/decoder_step.onnx", "verbalizer/lilnormalizer-uk/decoder_step.onnx"),
-    @("verbalizer/lilnormalizer-uk/LICENSE", "verbalizer/lilnormalizer-uk/LICENSE")
+    @("verbalizer/lilnormalizer-uk/LICENSE", "verbalizer/lilnormalizer-uk/LICENSE"),
+    @("verbalizer/lilnormalizer-uk/LICENSE-APACHE-2.0.txt", "verbalizer/lilnormalizer-uk/LICENSE-APACHE-2.0.txt"),
+    @("verbalizer/lilnormalizer-uk/NOTICE.md", "verbalizer/lilnormalizer-uk/NOTICE.md")
 )
+
+if ($WithLilnormalizerParity) {
+    $Files += @(
+        @("verbalizer/lilnormalizer-uk-parity/config.json", "verbalizer/lilnormalizer-uk-parity/config.json"),
+        @("verbalizer/lilnormalizer-uk-parity/encoder.onnx", "verbalizer/lilnormalizer-uk-parity/encoder.onnx"),
+        @("verbalizer/lilnormalizer-uk-parity/spans.onnx", "verbalizer/lilnormalizer-uk-parity/spans.onnx"),
+        @("verbalizer/lilnormalizer-uk-parity/decoder_step.onnx", "verbalizer/lilnormalizer-uk-parity/decoder_step.onnx"),
+        @("verbalizer/lilnormalizer-uk-parity/LICENSE", "verbalizer/lilnormalizer-uk-parity/LICENSE"),
+        @("verbalizer/lilnormalizer-uk-parity/LICENSE-APACHE-2.0.txt", "verbalizer/lilnormalizer-uk-parity/LICENSE-APACHE-2.0.txt"),
+        @("verbalizer/lilnormalizer-uk-parity/NOTICE.md", "verbalizer/lilnormalizer-uk-parity/NOTICE.md")
+    )
+}
 
 # The voice catalog is always refreshed (cheap, ~21 KB) so existing installs
 # pick up dataset updates.
@@ -64,6 +80,29 @@ New-Item -ItemType Directory -Force -Path (Split-Path -Parent $voices_out) | Out
 Write-Host "  fetch voices.npz  (from $VoicesUrl)"
 Invoke-WebRequest -UseBasicParsing -Uri $VoicesUrl -OutFile "$voices_out.part"
 Move-Item -Force "$voices_out.part" $voices_out
+
+# Verify INT8 derivative weights against quantized_*_sha256 in config.json.
+function Verify-Quantized([string]$Dir) {
+    $cfg = Join-Path $Dir "config.json"
+    if (-not (Test-Path $cfg)) { return }
+    $json = Get-Content -Raw $cfg | ConvertFrom-Json
+    $entries = $json.PSObject.Properties | Where-Object { $_.Name -like "quantized_*_sha256" }
+    foreach ($p in $entries) {
+        $stem = $p.Name -replace '^quantized_', '' -replace '_sha256$', ''
+        $file = if ($stem -eq 'decoder') { 'decoder_step.onnx' } else { "$stem.onnx" }
+        $path = Join-Path $Dir $file
+        $actual = (Get-FileHash -Algorithm SHA256 -Path $path).Hash.ToLowerInvariant()
+        $expected = ([string]$p.Value).ToLowerInvariant()
+        if ($actual -ne $expected) {
+            throw "SHA-256 mismatch for $path (expected $expected, got $actual)"
+        }
+        Write-Host "  OK  $file  INT8 SHA-256"
+    }
+}
+Verify-Quantized (Join-Path $Out "stress\lilstressor-int8")
+Verify-Quantized (Join-Path $Out "verbalizer\lilnormalizer-uk")
+$Parity = Join-Path $Out "verbalizer\lilnormalizer-uk-parity"
+if (Test-Path (Join-Path $Parity "config.json")) { Verify-Quantized $Parity }
 
 Write-Host ""
 Write-Host "Done. Run holos-tts.bat"

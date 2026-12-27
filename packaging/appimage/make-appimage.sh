@@ -36,6 +36,8 @@ required=(
     verbalizer/lilnormalizer-uk/spans.onnx
     verbalizer/lilnormalizer-uk/decoder_step.onnx
     verbalizer/lilnormalizer-uk/LICENSE
+    verbalizer/lilnormalizer-uk/LICENSE-APACHE-2.0.txt
+    verbalizer/lilnormalizer-uk/NOTICE.md
 )
 for f in "${required[@]}"; do
     [ -s "$MODELS/$f" ] || { echo "missing model: $MODELS/$f" >&2; exit 1; }
@@ -71,6 +73,8 @@ ln -sf holos-tts.png "$APPDIR/.DirIcon"
 
 cp "$REPO_ROOT/LICENSE" "$APPDIR/usr/share/doc/holos-tts/LICENSE"
 cp "$MODELS/verbalizer/lilnormalizer-uk/LICENSE" "$APPDIR/usr/share/doc/holos-tts/LILNORMALIZER-UK-LICENSE"
+cp "$MODELS/verbalizer/lilnormalizer-uk/LICENSE-APACHE-2.0.txt" "$APPDIR/usr/share/doc/holos-tts/LILNORMALIZER-UK-LICENSE-APACHE-2.0.txt"
+cp "$MODELS/verbalizer/lilnormalizer-uk/NOTICE.md" "$APPDIR/usr/share/doc/holos-tts/LILNORMALIZER-UK-NOTICE.md"
 cp "$MODELS/stress/lilstressor-int8/LICENSE-APACHE-2.0.txt" "$APPDIR/usr/share/doc/holos-tts/LILSTRESSOR-UK-LICENSE-APACHE-2.0.txt"
 cp "$MODELS/stress/lilstressor-int8/NOTICE.md" "$APPDIR/usr/share/doc/holos-tts/LILSTRESSOR-UK-NOTICE.md"
 
