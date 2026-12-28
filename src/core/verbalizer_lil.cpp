@@ -518,6 +518,10 @@ const util::Pcre2Ptr& re_email_url() {
         R"([A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+|[A-Za-z][A-Za-z0-9+.\-]*://|www\.)");
     return r;
 }
+const util::Pcre2Ptr& re_initials() {
+    static const util::Pcre2Ptr r = util::compile(R"(^(?:[А-ЯЇІЄҐ]\.\s*){2,}$)");
+    return r;
+}
 const util::Pcre2Ptr& re_sent_end() {
     static const util::Pcre2Ptr r = util::compile(R"([.!?…]+["»)\]]*\s+)");
     return r;
@@ -836,6 +840,8 @@ struct LilNormalizerVerbalizer::Impl {
     int cls_url_id = -1;
     int cls_email_id = -1;
     int cls_emoji_id = -1;
+    int cls_abbr_id = -1;
+    int cls_roman_id = -1;
     int mode_drop_delete_id = -1;
 
     std::vector<uint32_t> vocab_chars;
@@ -923,6 +929,8 @@ struct LilNormalizerVerbalizer::Impl {
                         else if (name == "URL") cls_url_id = static_cast<int>(i);
                         else if (name == "EMAIL") cls_email_id = static_cast<int>(i);
                         else if (name == "EMOJI") cls_emoji_id = static_cast<int>(i);
+                        else if (name == "ABBR") cls_abbr_id = static_cast<int>(i);
+                        else if (name == "ROMAN") cls_roman_id = static_cast<int>(i);
                     }
                 }
                 if (tx.contains("attr_names") && tx.contains("attr_values") &&
@@ -1706,12 +1714,16 @@ struct LilNormalizerVerbalizer::Impl {
             if (cls_email_id >= 0 && sp.cls_id == cls_email_id) {
                 skip_protected = true;
             } else if (cls_url_id >= 0 && sp.cls_id == cls_url_id) {
-                skip_protected =
-                    (!has_ascii_digits(raw) || re_search(re_email_url(), raw));
+                skip_protected = !has_ascii_digits(raw) && !has_sub_or_super(raw);
             } else if (cls_latin_id >= 0 && sp.cls_id == cls_latin_id) {
                 skip_protected =
                     !has_sub_or_super(raw) &&
                     (!has_ascii_digits(raw) || re_search(re_email_url(), raw));
+            } else if (cls_roman_id >= 0 && sp.cls_id == cls_roman_id) {
+                skip_protected = true;
+            } else if (cls_abbr_id >= 0 && sp.cls_id == cls_abbr_id &&
+                       re_search(re_initials(), raw)) {
+                skip_protected = true;
             }
             if (skip_protected) continue;
 
