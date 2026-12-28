@@ -553,6 +553,7 @@ void print_info_help(std::ostream& os) {
 void print_verbalize_help(std::ostream& os) {
     os << "Використання: holos-cli verbalize [--mode neural|rule|off] [опції] <текст>\n"
        << "  --mode MODE              neural|rule|off (типово neural; без моделі — rule)\n"
+       << "  --raw                    Чистий вихід моделі без HolosTTS-обгортки (для lilnormalizer-uk)\n"
        << "  --text TEXT | --text-file FILE   Джерело тексту\n"
        << "  --verbalizer-dir DIR     Каталог neural verbalizer (типово HOLOS_VERBALIZER_DIR)\n"
        << "  --models-dir DIR         Каталог моделей (для автопошуку verbalizer)\n";
@@ -883,11 +884,13 @@ int cmd_info(int argc, char** argv, const char* argv0) {
 int cmd_verbalize(int argc, char** argv, const char* argv0) {
     OptionSpec spec;
     spec.value_opts = {"text", "text-file", "mode", "models-dir", "verbalizer-dir"};
+    spec.flag_opts = {"raw"};
     const Parsed p = holos::cli::parse(argc, argv, spec);
     if (p.help) {
         print_verbalize_help(std::cout);
         return 0;
     }
+    const bool raw = p.has("raw");
     const std::string mode = p.has("mode") ? holos::cli::parse_vb_mode(p.get("mode"), "mode")
                                            : "neural";
     const std::string text = get_text_arg(p);
@@ -914,7 +917,7 @@ int cmd_verbalize(int argc, char** argv, const char* argv0) {
     if (!vdir.empty()) {
         auto neural = holos::make_neural_verbalizer(vdir);
         if (neural && neural->ready()) {
-            out = neural->verbalize(text);
+            out = raw ? neural->verbalize_raw(text) : neural->verbalize(text);
             neural_used = true;
         }
     }

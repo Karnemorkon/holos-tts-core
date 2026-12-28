@@ -24,6 +24,7 @@ public:
     bool ready() const override;
 
     std::string verbalize(const std::string& text) override;
+    std::string verbalize_raw(const std::string& text) override;
 
 private:
     struct Impl;
