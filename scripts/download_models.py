@@ -12,7 +12,7 @@ Default format is the multi-stage `holos-onnx` bundle:
   models/stress/lilstressor-int8/...   (контекстна модель наголосів, INT8, ~22.4 МБ)
   models/accentor-lite.onnx            (legacy fallback)
   models/voice_encoder.onnx
-  models/verbalizer/lilnormalizer-uk/...   (3 INT8 ONNX-графи, ~13.4 МБ)
+  models/verbalizer/lilnormalizer-uk/...   (3 INT8 ONNX-графи, ~14.1 МБ)
 
 Legacy single-graph layout (`--format legacy`):
   models/holos_cpu_int8.onnx
@@ -22,9 +22,9 @@ Legacy single-graph layout (`--format legacy`):
 
 Only files missing locally are fetched (adding a new model to the repo does
 not re-download the rest); --force re-downloads everything. The default bundle
-includes the lilnormalizer-uk verbalizer (3 INT8 ONNX graphs, v10, ~13.4 MB),
-so a clean install starts with `verbalizer: "neural+rule"`. The 100%-parity
-variant (2 FP32 + INT8 decoder, ~34.9 MB) is opt-in via
+includes the lilnormalizer-uk verbalizer (3 INT8 ONNX graphs, v11, ~14.1 MB),
+so a clean install starts with `verbalizer: "neural+rule"`. The high-parity
+variant (2 FP32 + INT8 decoder, ~35.1 MB) is opt-in via
 `--with-lilnormalizer-parity`; legacy Gemma and M2M100 verbalizers stay in the
 repo for rollback (--with-gemma / --with-m2m100).
 
@@ -87,7 +87,7 @@ TREE_PREFIXES = {
     "stress/lilstressor-int8": "stress/lilstressor-int8",
 }
 
-# 100%-parity lilnormalizer variant (2 FP32 + INT8 decoder): opt-in
+# high-parity lilnormalizer variant (2 FP32 + INT8 decoder): opt-in
 PARITY_PREFIX = {"verbalizer/lilnormalizer-uk-parity": "verbalizer/lilnormalizer-uk-parity"}
 
 # Legacy Gemma verbalizer (rollback / A-B): --with-gemma
@@ -422,8 +422,8 @@ def main() -> int:
     ap.add_argument("--force", action="store_true",
                     help="re-download even if models are already present")
     ap.add_argument("--with-lilnormalizer-parity", action="store_true",
-                    help="also download 100%%-parity lilnormalizer-uk variant "
-                         "(verbalizer/lilnormalizer-uk-parity, ~34.9 MB)")
+                    help="also download high-parity lilnormalizer-uk variant "
+                         "(verbalizer/lilnormalizer-uk-parity, ~35.1 MB)")
     ap.add_argument("--with-gemma", action="store_true",
                     help="also download legacy Gemma verbalizer (verbalizer/gemma-int8)")
     ap.add_argument("--with-m2m100", action="store_true",

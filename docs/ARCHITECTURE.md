@@ -103,7 +103,7 @@ U+0301. Ваги — динамічний INT8 (`QUInt8`, `per_channel=False`,
 
 | Режим | Реалізація | Латентність | Якість |
 |---|---|---|---|
-| `neural` (типово) | `lilnormalizer-uk` v10: 12.7M параметрів, 3 INT8 ONNX-графи (`encoder`/`spans`/`decoder_step`, KV-cache) + детерміновані guardrails | ~0.1 с на речення (CPU, 4 потоки) | golden 61/61; коректні роки/дати/відмінки, захист латиниці/email/URL, збереження U+0301 |
+| `neural` (типово) | `lilnormalizer-uk` v11: 12,75M параметрів, 3 INT8 ONNX-графи (`encoder`/`spans`/`decoder_step`, KV-cache) + детерміновані guardrails | ~0.1 с на речення (CPU, 4 потоки) | golden 61/61; коректні роки/дати/відмінки, захист латиниці/email/URL, збереження U+0301 |
 | `neural` (legacy Gemma) | Gemma-3-270M-uk ONNX int8, KV-cache (`verbalizer/gemma-int8`) | ~1–3 с на речення (CPU) | сумісний відкат; відомі помилки з датами/роками/латиницею |
 | `rule` | C++ регулярки (цифри/дати/час) | мілісекунди | базовий (граматика відмінювання гірша) |
 | `off` / `false` | текст як є | 0 | — |
@@ -136,7 +136,7 @@ SentencePiece → M2M100 (legacy); порожній/відсутній ката�
   винятків (зберігаються лише наголоси U+0301). Це цільовий режим для паритету з
   Python-референсом і бенчмаркінгу на `splits/test.jsonl`.
 
-Golden-набір `tests/lil_verbalizer_golden.tsv` (61/61 для v10) закріплює саме
+Golden-набір `tests/lil_verbalizer_golden.tsv` (61/61 для v11) закріплює саме
 поведінку типового HolosTTS-режиму з його винятками й не означає повного паритету
 з усім `splits/test.jsonl`.
 

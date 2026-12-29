@@ -1,7 +1,7 @@
 # Download the default HolosTTS model set (multi-stage holos-onnx bundle,
-# ~0.7 GB; INT8 lilstressor-uk + INT8 lilnormalizer-uk v10) from Hugging Face.
+# ~0.7 GB; INT8 lilstressor-uk + INT8 lilnormalizer-uk v11) from Hugging Face.
 # Already present files are skipped, but INT8 SHA-256 digests from config.json
-# are always verified. Use -WithLilnormalizerParity for the 100%-parity variant.
+# are always verified. Use -WithLilnormalizerParity for the high-parity variant.
 param([switch]$WithLilnormalizerParity)
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"

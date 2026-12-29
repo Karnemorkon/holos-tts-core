@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Reproduce the INT8 derivative of lilnormalizer-uk v10 ONNX graphs.
+"""Reproduce the INT8 derivative of lilnormalizer-uk ONNX graphs (v11).
 
 By default all 3 graphs are quantized (`QUInt8`, dynamic, per_tensor,
-`MatMulConstBOnly=True`): 52.15 -> 13.36 MB, 61/61 golden and 6/4012 (0.150%)
-exact-string differences vs FP32 on adversarial probes + upstream test split.
-This is the default `verbalizer/lilnormalizer-uk/` layout in our model mirror.
+`MatMulConstBOnly=True`): 52.51 -> 14.10 MB, 61/61 golden and 4/2500 (0.16%)
+exact-string differences vs FP32 in HolosTTS mode (9/2500 in --raw mode) on
+2500 candidate probes from the upstream test split. This is the default
+`verbalizer/lilnormalizer-uk/` layout in our model mirror.
 
-`--parity` quantizes only `decoder_step.onnx` (34.81 MB, 0/4012 differences),
-matching `verbalizer/lilnormalizer-uk-parity/`.
+`--parity` quantizes only `decoder_step.onnx` (35.03 MB, 3/2500 and 6/2500
+differences), matching `verbalizer/lilnormalizer-uk-parity/`.
 
 Usage:
   pip install onnx onnxruntime
@@ -46,10 +47,10 @@ def main() -> int:
         return 2
 
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("--src", required=True, help="FP32 lilnormalizer-uk v10 onnx/ dir")
+    ap.add_argument("--src", required=True, help="FP32 lilnormalizer-uk v11 onnx/ dir")
     ap.add_argument("--out", required=True, help="Output dir for quantized graphs")
     ap.add_argument("--parity", action="store_true",
-                    help="quantize only decoder_step.onnx (0/4012 diffs, 34.8 MB)")
+                    help="quantize only decoder_step.onnx (3/2500 diffs, 35.0 MB)")
     args = ap.parse_args()
 
     os.makedirs(args.out, exist_ok=True)
@@ -84,9 +85,11 @@ def main() -> int:
         cfg["quantization"] = ("onnxruntime.quantization.quantize_dynamic, QUInt8, "
                                "per_channel=False, MatMulConstBOnly=True "
                                + ("(decoder_step.onnx only)" if args.parity else "(all 3 graphs)"))
-        cfg["parity"] = ("61/61 golden; 0/4012 exact-string differences vs FP32"
+        cfg["parity"] = ("61/61 golden; 3/2500 (0.12%) HolosTTS and 6/2500 (0.24%) --raw "
+                         "exact-string differences vs FP32"
                          if args.parity else
-                         "61/61 golden; 6/4012 (0.150%) exact-string differences vs FP32")
+                         "61/61 golden; 4/2500 (0.16%) HolosTTS and 9/2500 (0.36%) --raw "
+                         "exact-string differences vs FP32")
         with open(cfg_path, "w", encoding="utf-8") as f:
             json.dump(cfg, f, ensure_ascii=False, indent=2)
             f.write("\n")

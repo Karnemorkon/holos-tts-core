@@ -28,18 +28,19 @@ rule-only ≈ 8 с.
 - RSS (таблиця вище, legacy Gemma): **1.07 ГБ**; rule-only (`HOLOS_VERBALIZER_DIR=""`)
   **468 МБ**; з `lilnormalizer-uk` — **~0.6 ГБ** (rule + ~112 МБ вербалізатор).
   Клонування додає пік +~0.85 ГБ під час енролменту (звільняється після).
-- Вербалізатор `lilnormalizer-uk` v10 (типово): **3 INT8 ONNX-графи**
-  (`encoder`, `spans`, `decoder_step`), **~13,4 МБ** (було 52 МБ із трьома FP32).
+- Вербалізатор `lilnormalizer-uk` v11 (типово): **3 INT8 ONNX-графи**
+  (`encoder`, `spans`, `decoder_step`), **~14,1 МБ** (було 52,5 МБ із трьома FP32).
   C++ порт на Xeon 4 потоки — ~109 мс/виклик у FP32-конфігурації (230 викликів
   за 25.0 с), cold start ~0.95 с, max RSS ~112 МБ (лише verbalizer);
   Python-референс — median 128.5 мс (4 потоки), 198.7 мс (1 потік), RSS ~135 МБ;
   golden 61/61. Повний INT8 (`QUInt8`, dynamic, per-tensor, `MatMulConstBOnly=True`)
-  дав **6/4012 (0,150%)** exact-string розбіжностей із FP32 на корпусі з
-  `eval/adversarial_probes.txt` і `splits/test.jsonl` + 61/61 golden (на цих
-  довгих багато-спанних числах/діапазонах і латиниці з цифрами FP32 теж
-  помиляється, але інакше).
+  дав **4/2500 (0,16%)** exact-string розбіжностей із FP32 у HolosTTS-режимі
+  (**9/2500 (0,36%)** у `--raw`) на 2500 кандидатах із `splits/test.jsonl` +
+  61/61 golden (на цих довгих багато-спанних числах/діапазонах і латиниці з
+  цифрами FP32 теж помиляється, але інакше).
   Опційний `verbalizer/lilnormalizer-uk-parity/` (2 FP32 + INT8 `decoder_step`,
-  ~34,9 МБ, `--with-lilnormalizer-parity`) дає **0/4012** розбіжностей із FP32.
+  ~35,1 МБ, `--with-lilnormalizer-parity`) дає **3/2500 (0,12%)** і
+  **6/2500 (0,24%)** розбіжностей відповідно.
   Коректного порівняльного бенчмарку швидкості INT8 vs FP32 не проводилось
   (випадкові однопоточні виміри на CPU без AVX2/VNNI не є репрезентативними).
 - Legacy Gemma-3-270M-uk (ONNX int8, MatMul-only QInt8) свого часу замінив

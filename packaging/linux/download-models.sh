@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # Download the default HolosTTS model set (multi-stage holos-onnx bundle,
-# ~0.7 GB; INT8 lilstressor-uk + INT8 lilnormalizer-uk v10) from Hugging Face.
+# ~0.7 GB; INT8 lilstressor-uk + INT8 lilnormalizer-uk v11) from Hugging Face.
 # No Python required; only curl and sha256sum. Already present files are
 # skipped, but the INT8 SHA-256 digests from config.json are always verified.
-# Set HOLOS_WITH_LILNORMALIZER_PARITY=1 to also fetch the 100%-parity variant
-# (2 FP32 + INT8 decoder_step, ~34.9 MB).
+# Set HOLOS_WITH_LILNORMALIZER_PARITY=1 to also fetch the high-parity variant
+# (2 FP32 + INT8 decoder_step, ~35.1 MB).
 set -euo pipefail
 
 DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

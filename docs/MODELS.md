@@ -13,8 +13,8 @@ fp32/legacy/CT2-бекапи вантажаться лише за потреби
 | Каталог голосів (17 CC0) | датасет `holos-voices-uk-cc0/onnx/voices.npz` | пресети голосів |
 | TTS ONNX int8 + vocab (legacy) | `tts/` | генерація аудіо одним графом; `voices.json` генерується з датасету |
 | Voice encoder ONNX int8 (80 МБ) | `tts/voice_encoder.onnx` | клонування голосу (24 кГц → 256-dim) |
-| Neural verbalizer `lilnormalizer-uk` v10 (дефолт, ~13,4 МБ) | `verbalizer/lilnormalizer-uk/` | цифри→слова/дати/роки (3 INT8 ONNX-графи, KV-cache, guardrails) |
-| Neural verbalizer `lilnormalizer-uk` parity (~34,9 МБ, опційно) | `verbalizer/lilnormalizer-uk-parity/` | 2 FP32 + INT8 `decoder_step`, 0/4012 розбіжностей із FP32 (`--with-lilnormalizer-parity`) |
+| Neural verbalizer `lilnormalizer-uk` v11 (дефолт, ~14,1 МБ) | `verbalizer/lilnormalizer-uk/` | цифри→слова/дати/роки (3 INT8 ONNX-графи, KV-cache, guardrails) |
+| Neural verbalizer `lilnormalizer-uk` v11 parity (~35,1 МБ, опційно) | `verbalizer/lilnormalizer-uk-parity/` | 2 FP32 + INT8 `decoder_step`, 3/2500 (0,12%) розбіжностей із FP32 у HolosTTS-режимі (`--with-lilnormalizer-parity`) |
 | Neural verbalizer Gemma-3-270M int8 (legacy) | `verbalizer/gemma-int8/` | відкат, `--with-gemma` |
 | Neural verbalizer M2M100 int8 (legacy) | `verbalizer/onnx-int8/` | відкат, `--with-m2m100` |
 | Neural verbalizer CT2 int8 (legacy) | `verbalizer/ct2-int8/` | той самий, CTranslate2 |
@@ -26,7 +26,7 @@ fp32/legacy/CT2-бекапи вантажаться лише за потреби
 pip install huggingface_hub
 python3 scripts/download_models.py --out models --format bundle   # дефолт у compose
 python3 scripts/download_models.py --out models --format legacy  # старий однографовий
-# 100%-паритетний вербалізатор (+34,9 МБ): --with-lilnormalizer-parity
+# high-parity вербалізатор (+20,9 МБ): --with-lilnormalizer-parity
 # legacy Gemma (+226 МБ, для відкату): --with-gemma
 # legacy M2M100 (+~0.7 ГБ, для відкату): --with-m2m100
 # без контекстної моделі наголосу (економія 22,42 МБ): --no-lilstressor
@@ -120,13 +120,15 @@ holos-onnx/
 Ваги HolosTTS належать [patriotyk](https://github.com/patriotyk) і розповсюджуються за
 MIT. Вбудовані голоси — **CC0-1.0**, датасет
 [Morkon/holos-voices-uk-cc0](https://huggingface.co/datasets/Morkon/holos-voices-uk-cc0).
-Вербалізатор `lilnormalizer-uk` v10 — [skypro1111/lilnormalizer-uk](https://huggingface.co/skypro1111/lilnormalizer-uk),
+Вербалізатор `lilnormalizer-uk` v11 — [skypro1111/lilnormalizer-uk](https://huggingface.co/skypro1111/lilnormalizer-uk),
 ваги під Apache-2.0 (текст ліцензії — `verbalizer/lilnormalizer-uk/LICENSE`);
 усі 3 ONNX-графи в дзеркалі — INT8-похідні з тією ж ліцензією
 (`verbalizer/lilnormalizer-uk/LICENSE-APACHE-2.0.txt`, `NOTICE.md`),
-61/61 golden та 6/4012 (0,150%) розбіжностей із FP32; C++-інтеграція
-та guardrails у holos-tts-core — MIT. Опційний `lilnormalizer-uk-parity/`
-(2 FP32 + INT8 `decoder_step`) має 0/4012 розбіжностей із FP32.
+61/61 golden та 4/2500 (0,16%) розбіжностей із FP32 у HolosTTS-режимі
+(9/2500 у `--raw`); C++-інтеграція та guardrails у holos-tts-core — MIT.
+Опційний `lilnormalizer-uk-parity/` (2 FP32 + INT8 `decoder_step`) має
+3/2500 (0,12%) та 6/2500 (0,24%) розбіжностей відповідно.
+Коректного порівняльного бенчмарку швидкості INT8 vs FP32 не проводилось.
 Відтворити квантування можна через `scripts/quantize_lilnormalizer.py`
 (`--parity` для high-parity варіанта); для відкату на повний FP32 задайте
 `HOLOS_VERBALIZER_DIR` на каталог із FP32-вагами апстріму. Legacy Gemma 3 270M — © Google,
