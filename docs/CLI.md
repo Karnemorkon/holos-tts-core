@@ -228,17 +228,23 @@ holos-cli verbalize "У 2024 році 5%"
 holos-cli verbalize --mode rule "У 2024 році 5%"
 holos-cli verbalize --mode off "123"
 holos-cli verbalize --mode neural --verbalizer-dir /path/to/lilnormalizer-uk "..."
+holos-cli verbalize --raw --verbalizer-dir /path/to/lilnormalizer-uk "..."
 ```
 
 | Опція | Опис |
 |---|---|
 | `--mode neural\|rule\|off` | типово `neural`; без neural-моделі тихо використовується `rule` із попередженням у `stderr`; `off` повертає текст як є |
+| `--raw` | чистий інференс `lilnormalizer-uk` (`verbalize_raw()`) зі збереженням U+0301, без HolosTTS-обгортки; призначений для бенчмарків і паритету з `splits/test.jsonl` |
 | `--text TEXT` / `--text-file FILE` | джерело тексту (`--text-file -` = stdin) |
 | `--verbalizer-dir DIR` | каталог neural verbalizer (`lilnormalizer-uk` або legacy `gemma-int8`) |
 | `--models-dir DIR` | каталог моделей для автопошуку verbalizer |
 
+Режими для `lilnormalizer-uk`:
+- **типовий (без `--raw`, HolosTTS-режим)** — повний контекст моделі плюс детермінована обгортка: правила для дат/років/16-значних карток (без розрізання 28-значних IBAN), захист латиниці без цифр/індексів, email, URL без цифр (URL із цифрами на кшталт `https://example.com/path?x=1` вербалізуються), кириличних ініціалів (`Т. Г.`) та римських цифр (`XVII`), видалення емодзі (`DROP_DELETE`), `postfix` (`одна тисяча` → `тисяча`), капіталізація початку речення та збереження наголосів U+0301. Набір `tests/lil_verbalizer_golden.tsv` (61/61) перевіряє саме цей режим, а не повний паритет із `splits/test.jsonl`.
+- **`--raw`** — чистий вихід моделі `lilnormalizer-uk` без обгортки й винятків (лише збереження наголосів U+0301), цільовий режим для звірки з Python-референсом та `splits/test.jsonl`.
+
 Невідомий `--mode` → код `2`. Оригінал не замінюється на порожній/невдалий
-результат.
+результат (крім спанів із `DROP_DELETE` / `EMOJI`).
 
 ## `phonemes`
 

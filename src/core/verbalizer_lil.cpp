@@ -125,9 +125,35 @@ bool has_ascii_digits(const std::string& s) {
     return false;
 }
 
-bool is_cyr_upper(uint32_t cp) {
-    return (cp >= 0x0410 && cp <= 0x042F) || (cp >= 0x0400 && cp <= 0x040F) ||
-           cp == 0x0490;
+bool has_sub_or_super(const std::string& s) {
+    for (size_t i = 0; i < s.size();) {
+        DecodedCp d = decode_cp(s.data() + i, s.size() - i);
+        if ((d.cp >= 0x2070 && d.cp <= 0x209F) || d.cp == 0x00B2 ||
+            d.cp == 0x00B3 || d.cp == 0x00B9) {
+            return true;
+        }
+        i += d.len;
+    }
+    return false;
+}
+
+// Швидкий гейт для HolosTTS-режиму: суто кирилична проза без цифр, символів,
+// індексів (CO₂) та емодзі проходить за 0 мс, не торкаючись ONNX.
+bool needs_normalization(const std::string& s) {
+    for (size_t i = 0; i < s.size();) {
+        DecodedCp d = decode_cp(s.data() + i, s.size() - i);
+        const uint32_t cp = d.cp;
+        if ((cp >= '0' && cp <= '9') || cp == '/' || cp == '&' || cp == '%' ||
+            cp == '+' || cp == '=' || cp == '#' || cp == '@' || cp == '$' ||
+            cp == 0x00B0 || cp == 0x00A9 || cp == 0x00AE || cp == 0x00B2 ||
+            cp == 0x00B3 || cp == 0x00B9 || cp == 0x00D7 || cp == 0x00F7 ||
+            cp == 0x00A3 || cp == 0x00A5 || cp == 0x20AC || cp == 0x2116 ||
+            cp == 0x2122 || (cp >= 0x2070 && cp <= 0x209F) || cp >= 0x2600) {
+            return true;
+        }
+        i += d.len;
+    }
+    return false;
 }
 
 bool is_cyr_lower(uint32_t cp) {
@@ -158,11 +184,6 @@ bool cp_is_alpha(uint32_t cp) {
     return false;
 }
 
-bool cp_is_upper(uint32_t cp) {
-    if (cp >= 'A' && cp <= 'Z') return true;
-    return is_cyr_upper(cp);
-}
-
 bool cp_is_lower(uint32_t cp) {
     if (cp >= 'a' && cp <= 'z') return true;
     return is_cyr_lower(cp);
@@ -189,14 +210,6 @@ std::string upper_first_utf8(const std::string& s) {
     uint32_t up = upper_cp(d.cp);
     if (up == d.cp) return s;
     return encode_cp(up) + s.substr(d.len);
-}
-
-std::string lower_first_utf8(const std::string& s) {
-    if (s.empty()) return s;
-    DecodedCp d = decode_cp(s.data(), s.size());
-    uint32_t lo = lower_cp(d.cp);
-    if (lo == d.cp) return s;
-    return encode_cp(lo) + s.substr(d.len);
 }
 
 size_t prev_cp_start(const std::string& s, size_t pos) {
@@ -383,6 +396,17 @@ bool spell_bare_digits(const std::string& text, std::string* out) {
 }
 
 std::string postfix(std::string s) {
+    // Зберігаємо провідні й кінцеві пробіли (напр., SYMBOL norm " слеш " для
+    // "чорний/білий" -> "чорний слеш білий").
+    size_t lead_end = 0;
+    while (lead_end < s.size() && s[lead_end] == ' ') ++lead_end;
+    size_t trail_start = s.size();
+    while (trail_start > lead_end && s[trail_start - 1] == ' ') --trail_start;
+    std::string lead = s.substr(0, lead_end);
+    std::string tail = s.substr(trail_start);
+    std::string core = s.substr(lead_end, trail_start - lead_end);
+    if (core.empty()) return s;
+
     static const std::unordered_set<std::string> kNumWords = {
         "двадцять", "тридцять", "сорок", "п'ятдесят", "шістдесят",
         "сімдесят", "вісімдесят", "дев'яносто", "сто", "двісті", "триста",
@@ -390,9 +414,9 @@ std::string postfix(std::string s) {
         "дев'ятсот", "дві", "три", "чотири"};
     std::vector<std::string> toks;
     size_t start = 0;
-    for (size_t i = 0; i <= s.size(); ++i) {
-        if (i == s.size() || s[i] == ' ') {
-            toks.push_back(s.substr(start, i - start));
+    for (size_t i = 0; i <= core.size(); ++i) {
+        if (i == core.size() || core[i] == ' ') {
+            toks.push_back(core.substr(start, i - start));
             start = i + 1;
         }
     }
@@ -419,7 +443,7 @@ std::string postfix(std::string s) {
         if (!out.empty()) out += ' ';
         out += t;
     }
-    return out;
+    return lead + out + tail;
 }
 
 // ---------------------------------------------------------------------------
@@ -449,8 +473,10 @@ bool parse_uint(const std::string& s, int* out) {
 }
 
 const util::Pcre2Ptr& re_card() {
+    // Забороняємо сусідні групи цифр, щоб не різати 28-значні IBAN-и
+    // (UA01 7972 3405 6460 7321 3414 7768).
     static const util::Pcre2Ptr r = util::compile(
-        R"((?<![0-9])([0-9]{4})([ -])([0-9]{4})\2([0-9]{4})\2([0-9]{4})(?![0-9]))");
+        R"((?<![0-9])(?<![0-9][ -])([0-9]{4})([ -])([0-9]{4})\2([0-9]{4})\2([0-9]{4})(?![0-9])(?![ -][0-9]))");
     return r;
 }
 const util::Pcre2Ptr& re_date() {
@@ -487,13 +513,13 @@ const util::Pcre2Ptr& re_roku_suffix() {
     static const util::Pcre2Ptr r = util::compile(R"(\s+року\b)");
     return r;
 }
-const util::Pcre2Ptr& re_nonws() {
-    static const util::Pcre2Ptr r = util::compile(R"(\S+)");
-    return r;
-}
 const util::Pcre2Ptr& re_email_url() {
     static const util::Pcre2Ptr r = util::compile(
         R"([A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+|[A-Za-z][A-Za-z0-9+.\-]*://|www\.)");
+    return r;
+}
+const util::Pcre2Ptr& re_initials() {
+    static const util::Pcre2Ptr r = util::compile(R"(^(?:[А-ЯЇІЄҐ]\.\s*){2,}$)");
     return r;
 }
 const util::Pcre2Ptr& re_sent_end() {
@@ -563,7 +589,13 @@ void apply_regex(std::vector<RawPatch>& patches, std::string& work,
 
 std::string lower_utf8_str(const std::string& s) { return lower_utf8(s); }
 
+std::string prev_word(const std::string& text, size_t pos);
+
 bool at_sentence_start(const std::string& text, size_t pos) {
+    static const std::unordered_set<std::string> kAbbrBeforeDot = {
+        "п",    "р",    "ст",   "ч",    "буд",  "кв",   "вул",
+        "просп", "див", "рис",  "табл", "тис",  "млн",  "млрд",
+        "м",    "с",    "смт",  "обл",  "р-н",  "гол",  "ім"};
     size_t i = pos;
     while (i > 0) {
         size_t p = prev_cp_start(text, i);
@@ -574,9 +606,22 @@ bool at_sentence_start(const std::string& text, size_t pos) {
             i = p;
             continue;
         }
-        return cp == '.' || cp == '!' || cp == '?' || cp == 0x2026;
+        if (cp == '!' || cp == '?' || cp == 0x2026) return true;
+        if (cp == '.') {
+            std::string pw = prev_word(text, p);
+            if (pw.empty()) return true;
+            if (kAbbrBeforeDot.find(pw) != kAbbrBeforeDot.end()) return false;
+            // Ініціали на кшталт «Т. Г.» (одна літера перед крапкою).
+            if (utf8::len(pw) == 1) return false;
+            return true;
+        }
+        return false;
     }
     return true;
+}
+
+bool is_accusative_date_prep(const std::string& w) {
+    return w == "по" || w == "на" || w == "за" || w == "про" || w == "через";
 }
 
 std::string prev_word(const std::string& text, size_t pos) {
@@ -615,7 +660,6 @@ std::vector<RawPatch> deterministic_spans(const std::string& plain) {
     apply_regex(spans, work, plain, re_card(),
                 [&](const std::string& orig, const PCRE2_SIZE* ov)
                     -> std::optional<std::string> {
-                    const char* groups[4] = {nullptr, nullptr, nullptr, nullptr};
                     int gidx[4] = {1, 3, 4, 5};
                     std::string words;
                     for (size_t g = 0; g < 4; ++g) {
@@ -640,9 +684,10 @@ std::vector<RawPatch> deterministic_spans(const std::string& plain) {
                     if (!(d >= 1 && d <= 31 && mo >= 1 && mo <= 12 && y >= 1000 &&
                           y <= 2999))
                         return std::nullopt;
-                    std::string day = (prev_word(orig, ov[0]) == "по")
-                                          ? ordinal_neuter(d)
-                                          : ordinal(d, 1);
+                    std::string day =
+                        is_accusative_date_prep(prev_word(orig, ov[0]))
+                            ? ordinal_neuter(d)
+                            : ordinal(d, 1);
                     std::string words = day + " " + kMonthsGen[mo - 1] + " " +
                                         year_words(y, 1) + " року";
                     return cap_if_start(orig, ov[0], words);
@@ -670,9 +715,10 @@ std::vector<RawPatch> deterministic_spans(const std::string& plain) {
                     int d = 0;
                     if (!parse_uint(group_str(orig, ov, 1), &d)) return std::nullopt;
                     if (!(d >= 1 && d <= 31)) return std::nullopt;
-                    std::string day = (prev_word(orig, ov[0]) == "по")
-                                          ? ordinal_neuter(d)
-                                          : ordinal(d, 1);
+                    std::string day =
+                        is_accusative_date_prep(prev_word(orig, ov[0]))
+                            ? ordinal_neuter(d)
+                            : ordinal(d, 1);
                     return cap_if_start(orig, ov[0], day);
                 });
 
@@ -694,39 +740,24 @@ std::vector<RawPatch> deterministic_spans(const std::string& plain) {
     return spans;
 }
 
-std::vector<std::pair<size_t, size_t>> protected_ranges(const std::string& plain) {
-    std::vector<std::pair<size_t, size_t>> ranges;
-    const auto& re = re_nonws();
-    pcre2_match_data* md = pcre2_match_data_create_from_pattern(re.get(), nullptr);
-    PCRE2_SIZE off = 0, len = plain.size();
-    while (off <= len) {
-        int rc = pcre2_match(re.get(),
-                             reinterpret_cast<PCRE2_SPTR>(plain.data()), len, off,
-                             0, md, nullptr);
-        if (rc < 0) break;
-        PCRE2_SIZE* ov = pcre2_get_ovector_pointer(md);
-        size_t ms = ov[0], me = ov[1];
-        std::string tok = plain.substr(ms, me - ms);
-        bool has_latin = false;
-        for (unsigned char c : tok)
-            if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) {
-                has_latin = true;
-                break;
-            }
-        if (has_latin &&
-            (!has_ascii_digits(tok) || re_search(re_email_url(), tok))) {
-            ranges.push_back({ms, me});
+void strip_stress_with_map(const std::string& text, std::string* plain,
+                           std::vector<size_t>* omap) {
+    plain->clear();
+    plain->reserve(text.size());
+    omap->clear();
+    omap->reserve(text.size() + 1);
+    for (size_t i = 0; i < text.size();) {
+        if (i + 1 < text.size() &&
+            static_cast<unsigned char>(text[i]) == 0xCC &&
+            static_cast<unsigned char>(text[i + 1]) == 0x81) {
+            i += 2;
+            continue;
         }
-        if (me == ms) {
-            if (me >= len) break;
-            DecodedCp d = decode_cp(plain.data() + me, len - me);
-            off = me + d.len;
-        } else {
-            off = me;
-        }
+        omap->push_back(i);
+        plain->push_back(text[i]);
+        ++i;
     }
-    pcre2_match_data_free(md);
-    return ranges;
+    omap->push_back(text.size());
 }
 
 // ---------------------------------------------------------------------------
@@ -741,6 +772,8 @@ struct ModelSpan {
     size_t start = 0;  // byte offsets у тексті analyze()
     size_t end = 0;
     std::string norm;
+    int cls_id = -1;
+    int mode_id = -1;
 };
 
 struct AnalyzeResult {
@@ -755,6 +788,8 @@ struct Encoded {
 };
 
 struct SpansOut {
+    std::vector<int> cls_ids;
+    std::vector<int> mode_ids;
     std::vector<float> prefix;
     std::vector<uint8_t> mem_mask;
     std::vector<float> cross_k;
@@ -800,6 +835,14 @@ struct LilNormalizerVerbalizer::Impl {
     int64_t byte0 = 4, first_char = 260;
     size_t max_len = 320;
     size_t overlap = 64;
+
+    int cls_latin_id = -1;
+    int cls_url_id = -1;
+    int cls_email_id = -1;
+    int cls_emoji_id = -1;
+    int cls_abbr_id = -1;
+    int cls_roman_id = -1;
+    int mode_drop_delete_id = -1;
 
     std::vector<uint32_t> vocab_chars;
     std::unordered_map<uint32_t, int64_t> char_to_id;
@@ -874,6 +917,39 @@ struct LilNormalizerVerbalizer::Impl {
             for (int i = 0; i < kCrfStates; ++i) {
                 crf_start[i] = st.at(i).get<float>();
                 crf_end[i] = en.at(i).get<float>();
+            }
+
+            if (cfg.contains("taxonomy")) {
+                const auto& tx = cfg["taxonomy"];
+                if (tx.contains("classes") && tx["classes"].is_array()) {
+                    const auto& cls = tx["classes"];
+                    for (size_t i = 0; i < cls.size(); ++i) {
+                        const std::string name = cls[i].get<std::string>();
+                        if (name == "LATIN") cls_latin_id = static_cast<int>(i);
+                        else if (name == "URL") cls_url_id = static_cast<int>(i);
+                        else if (name == "EMAIL") cls_email_id = static_cast<int>(i);
+                        else if (name == "EMOJI") cls_emoji_id = static_cast<int>(i);
+                        else if (name == "ABBR") cls_abbr_id = static_cast<int>(i);
+                        else if (name == "ROMAN") cls_roman_id = static_cast<int>(i);
+                    }
+                }
+                if (tx.contains("attr_names") && tx.contains("attr_values") &&
+                    tx["attr_names"].is_array() && tx["attr_values"].is_array()) {
+                    const auto& names = tx["attr_names"];
+                    const auto& vals = tx["attr_values"];
+                    for (size_t i = 0; i < names.size() && i < vals.size(); ++i) {
+                        if (names[i].get<std::string>() == "reading_mode" &&
+                            vals[i].is_array()) {
+                            for (size_t j = 0; j < vals[i].size(); ++j) {
+                                if (vals[i][j].get<std::string>() == "DROP_DELETE") {
+                                    mode_drop_delete_id = static_cast<int>(j);
+                                    break;
+                                }
+                            }
+                            break;
+                        }
+                    }
+                }
             }
 
             sess_opts_.SetIntraOpNumThreads(4);
@@ -1152,43 +1228,68 @@ struct LilNormalizerVerbalizer::Impl {
 
         std::vector<const char*> in_names = {"hidden", "mask", "sb", "ss", "se",
                                              "win_w"};
-        std::vector<const char*> out_names = {"prefix", "mem_mask", "cross_k",
-                                              "cross_v"};
+        std::vector<const char*> out_names = {"cls", "mode", "prefix",
+                                              "mem_mask", "cross_k", "cross_v"};
         auto res = sp_.Run(Ort::RunOptions{nullptr}, in_names.data(), feed.data(),
                            feed.size(), out_names.data(), out_names.size());
 
         SpansOut out;
         out.N = N;
-        auto prefix_info = res[0].GetTensorTypeAndShapeInfo();
+
+        auto argmax_rows = [&](const Ort::Value& v, std::vector<int>* dst) {
+            auto info = v.GetTensorTypeAndShapeInfo();
+            auto sh = info.GetShape();
+            if (sh.size() != 2 || static_cast<size_t>(sh[0]) != N || sh[1] <= 0)
+                throw std::runtime_error("unexpected spans logits shape");
+            const size_t cols = static_cast<size_t>(sh[1]);
+            const float* p = v.GetTensorData<float>();
+            dst->resize(N);
+            for (size_t i = 0; i < N; ++i) {
+                const float* row = p + i * cols;
+                int best = 0;
+                float best_v = -std::numeric_limits<float>::infinity();
+                for (size_t c = 0; c < cols; ++c) {
+                    if (row[c] > best_v) {
+                        best_v = row[c];
+                        best = static_cast<int>(c);
+                    }
+                }
+                (*dst)[i] = best;
+            }
+        };
+        argmax_rows(res[0], &out.cls_ids);
+        argmax_rows(res[1], &out.mode_ids);
+
+        auto prefix_info = res[2].GetTensorTypeAndShapeInfo();
         auto pshape = prefix_info.GetShape();
         if (pshape.size() != 3 || static_cast<size_t>(pshape[0]) != N ||
             pshape[1] != 2 || pshape[2] != d_model) {
             throw std::runtime_error("unexpected prefix shape");
         }
-        const float* pp = res[0].GetTensorData<float>();
+        const float* pp = res[2].GetTensorData<float>();
         out.prefix.assign(pp, pp + prefix_info.GetElementCount());
 
-        auto mask_info = res[1].GetTensorTypeAndShapeInfo();
+        auto mask_info = res[3].GetTensorTypeAndShapeInfo();
         auto mshape = mask_info.GetShape();
         if (mshape.size() != 2 || static_cast<size_t>(mshape[0]) != N)
             throw std::runtime_error("unexpected mem_mask shape");
         out.W = static_cast<size_t>(mshape[1]);
-        const bool* mp = res[1].GetTensorData<bool>();
+        const bool* mp = res[3].GetTensorData<bool>();
         size_t mcount = mask_info.GetElementCount();
         out.mem_mask.resize(mcount);
         for (size_t i = 0; i < mcount; ++i) out.mem_mask[i] = mp[i] ? 1 : 0;
 
-        auto ck_info = res[2].GetTensorTypeAndShapeInfo();
+        auto ck_info = res[4].GetTensorTypeAndShapeInfo();
         auto ckshape = ck_info.GetShape();
         if (ckshape.size() != 5 || ckshape[0] != dec_layers ||
             static_cast<size_t>(ckshape[1]) != N || ckshape[2] != heads ||
             static_cast<size_t>(ckshape[3]) != out.W || ckshape[4] != dh) {
             throw std::runtime_error("unexpected cross_k shape");
         }
-        const float* ckp = res[2].GetTensorData<float>();
+        const float* ckp = res[4].GetTensorData<float>();
         out.cross_k.assign(ckp, ckp + ck_info.GetElementCount());
-        auto cv_info = res[3].GetTensorTypeAndShapeInfo();
-        const float* cvp = res[3].GetTensorData<float>();
+        auto cv_info = res[5].GetTensorTypeAndShapeInfo();
+        const float* cvp = res[5].GetTensorData<float>();
         out.cross_v.assign(cvp, cvp + cv_info.GetElementCount());
         return out;
     }
@@ -1522,7 +1623,9 @@ struct LilNormalizerVerbalizer::Impl {
             SpansOut so = run_spans(hidden, L, sb, ss, se, win_w);
             std::vector<std::string> norms = decode_window(so, ss, se);
             for (size_t i = 0; i < N; ++i)
-                found.push_back({meta[i].start_byte, meta[i].end_byte, std::move(norms[i])});
+                found.push_back({meta[i].start_byte, meta[i].end_byte,
+                                 std::move(norms[i]), so.cls_ids[i],
+                                 so.mode_ids[i]});
         }
 
         std::sort(found.begin(), found.end(), [](const ModelSpan& a, const ModelSpan& b) {
@@ -1548,86 +1651,108 @@ struct LilNormalizerVerbalizer::Impl {
         return result;
     }
 
+    std::string verbalize_raw_text(const std::string& text) {
+        if (text.empty()) return text;
+        std::string plain;
+        std::vector<size_t> omap;
+        strip_stress_with_map(text, &plain, &omap);
+
+        AnalyzeResult ar = analyze(plain);
+        std::string out = text;
+        for (size_t i = ar.spans.size(); i-- > 0;) {
+            const auto& sp = ar.spans[i];
+            if (sp.start >= sp.end) continue;
+            size_t os = omap[sp.start];
+            size_t oe = omap[sp.end];
+            out.replace(os, oe - os, sp.norm);
+        }
+        return out;
+    }
+
     std::string verbalize_text(const std::string& text) {
-        if (!has_ascii_digits(text)) return text;
+        if (!needs_normalization(text)) return text;
         std::string bare;
         if (spell_bare_digits(text, &bare)) return bare;
 
-        // Прибрати U+0301 для детермінованих правил / моделі; запам'ятати
-        // відповідність байтових зсувів plain -> original.
+        // Прибрати U+0301 перед моделлю; запам'ятати відповідність байтових
+        // зсувів plain -> original.
         std::string plain;
-        plain.reserve(text.size());
         std::vector<size_t> omap;
-        omap.reserve(text.size() + 1);
-        for (size_t i = 0; i < text.size();) {
-            if (i + 1 < text.size() &&
-                static_cast<unsigned char>(text[i]) == 0xCC &&
-                static_cast<unsigned char>(text[i + 1]) == 0x81) {
-                i += 2;
-                continue;
-            }
-            omap.push_back(i);
-            plain.push_back(text[i]);
-            ++i;
-        }
-        omap.push_back(text.size());
+        strip_stress_with_map(text, &plain, &omap);
 
-        std::vector<RawPatch> patches = deterministic_spans(plain);
-        auto protected_ranges_v = protected_ranges(plain);
+        std::vector<RawPatch> det_patches = deterministic_spans(plain);
 
-        std::vector<std::pair<size_t, size_t>> excluded;
-        excluded.reserve(patches.size() + protected_ranges_v.size());
-        for (const auto& p : patches) excluded.push_back({p.start, p.end});
-        for (const auto& r : protected_ranges_v) excluded.push_back(r);
-        std::sort(excluded.begin(), excluded.end());
-        std::vector<std::pair<size_t, size_t>> merged;
-        for (auto [s, e] : excluded) {
-            if (!merged.empty() && s < merged.back().second) {
-                if (e > merged.back().second) merged.back().second = e;
-            } else {
-                merged.push_back({s, e});
-            }
+        // Проганяємо ВЕСЬ рядок через модель (без розрізання на gaps), щоб
+        // зберегти повний контекст ctx=48 для сусідніх спанів (-10 °C,
+        // CO₂ вдень 🌱., IBAN, картки тощо). Захист LATIN/EMAIL/URL для
+        // downstream english_translit виконується за класом `cls` із spans.onnx.
+        AnalyzeResult ar;
+        try {
+            ar = analyze(plain);
+        } catch (const std::exception& e) {
+            std::fprintf(stderr,
+                         "[verbalizer-lil] analyze failed: %s; keeping original\n",
+                         e.what());
         }
-        std::vector<std::pair<size_t, size_t>> gaps;
-        size_t pos = 0;
-        for (auto [s, e] : merged) {
-            if (pos < s) gaps.push_back({pos, s});
-            pos = std::max(pos, e);
-        }
-        if (pos < plain.size()) gaps.push_back({pos, plain.size()});
 
-        for (auto [gs, ge] : gaps) {
-            std::string gap = plain.substr(gs, ge - gs);
-            if (!has_ascii_digits(gap)) continue;
-            AnalyzeResult ar;
-            try {
-                ar = analyze(gap);
-            } catch (const std::exception& e) {
-                std::fprintf(stderr,
-                             "[verbalizer-lil] gap analyze failed: %s; keeping original\n",
-                             e.what());
-                continue;
-            }
-            for (auto& sp : ar.spans) {
-                if (sp.norm.empty()) continue;
-                std::string norm = postfix(sp.norm);
-                if (norm.empty()) continue;
-                size_t full_pos = gs + sp.start;
-                bool at_start = at_sentence_start(plain, full_pos);
-                DecodedCp fd = decode_cp(norm.data(), norm.size());
-                if (cp_is_alpha(fd.cp)) {
-                    if (!at_start && cp_is_upper(fd.cp))
-                        norm = lower_first_utf8(norm);
-                    else if (at_start && cp_is_lower(fd.cp))
-                        norm = upper_first_utf8(norm);
+        std::vector<RawPatch> patches = det_patches;
+        for (auto& sp : ar.spans) {
+            if (sp.start >= sp.end) continue;
+
+            // Детерміновані патчі (дати/роки/16-значні картки) мають пріоритет.
+            bool overlaps_det = false;
+            for (const auto& dp : det_patches) {
+                if (sp.start < dp.end && dp.start < sp.end) {
+                    overlaps_det = true;
+                    break;
                 }
-                patches.push_back({gs + sp.start, gs + sp.end, std::move(norm)});
             }
+            if (overlaps_det) continue;
+
+            const std::string raw = plain.substr(sp.start, sp.end - sp.start);
+            bool skip_protected = false;
+            if (cls_email_id >= 0 && sp.cls_id == cls_email_id) {
+                skip_protected = true;
+            } else if (cls_url_id >= 0 && sp.cls_id == cls_url_id) {
+                skip_protected = !has_ascii_digits(raw) && !has_sub_or_super(raw);
+            } else if (cls_latin_id >= 0 && sp.cls_id == cls_latin_id) {
+                skip_protected =
+                    !has_sub_or_super(raw) &&
+                    (!has_ascii_digits(raw) || re_search(re_email_url(), raw));
+            } else if (cls_roman_id >= 0 && sp.cls_id == cls_roman_id) {
+                skip_protected = true;
+            } else if (cls_abbr_id >= 0 && sp.cls_id == cls_abbr_id &&
+                       re_search(re_initials(), raw)) {
+                skip_protected = true;
+            }
+            if (skip_protected) continue;
+
+            const bool is_drop_delete =
+                (mode_drop_delete_id >= 0 && sp.mode_id == mode_drop_delete_id) ||
+                (cls_emoji_id >= 0 && sp.cls_id == cls_emoji_id);
+
+            if (sp.norm.empty()) {
+                if (!is_drop_delete) continue;
+                patches.push_back({sp.start, sp.end, ""});
+                continue;
+            }
+
+            std::string norm = postfix(sp.norm);
+            if (norm.empty()) {
+                if (!is_drop_delete) continue;
+                patches.push_back({sp.start, sp.end, ""});
+                continue;
+            }
+
+            if (at_sentence_start(plain, sp.start)) {
+                DecodedCp fd = decode_cp(norm.data(), norm.size());
+                if (cp_is_alpha(fd.cp) && cp_is_lower(fd.cp))
+                    norm = upper_first_utf8(norm);
+            }
+            patches.push_back({sp.start, sp.end, std::move(norm)});
         }
 
-        // Захист від порожніх/дублюючих перекриттів: детерміновані та
-        // модельні патчі не перетинаються, але відсортуємо й застосуємо
-        // справа наліво (як splice у Python).
+        // Відсортуємо й застосуємо справа наліво (як splice у Python).
         std::sort(patches.begin(), patches.end(), [](const RawPatch& a, const RawPatch& b) {
             if (a.start != b.start) return a.start < b.start;
             return a.end < b.end;
@@ -1668,6 +1793,18 @@ std::string LilNormalizerVerbalizer::verbalize(const std::string& text) {
     } catch (const std::exception& e) {
         std::fprintf(stderr,
                      "[verbalizer-lil] verbalize failed: %s; keeping original\n",
+                     e.what());
+        return text;
+    }
+}
+
+std::string LilNormalizerVerbalizer::verbalize_raw(const std::string& text) {
+    if (!ready()) return text;
+    try {
+        return impl_->verbalize_raw_text(text);
+    } catch (const std::exception& e) {
+        std::fprintf(stderr,
+                     "[verbalizer-lil] verbalize_raw failed: %s; keeping original\n",
                      e.what());
         return text;
     }
