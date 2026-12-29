@@ -54,7 +54,7 @@
 #endif
 
 #ifndef HOLOS_VERSION
-#define HOLOS_VERSION "0.9.2"
+#define HOLOS_VERSION "0.9.3"
 #endif
 
 namespace {

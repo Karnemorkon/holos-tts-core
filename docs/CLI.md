@@ -320,7 +320,7 @@ holos-cli help             # те саме, що --help / -h
 holos-cli help synth       # довідка окремої команди
 ```
 
-Версія — `PROJECT_VERSION` CMake (наразі `0.9.2`).
+Версія — `PROJECT_VERSION` CMake (наразі `0.9.3`).
 
 ## Див. також
 

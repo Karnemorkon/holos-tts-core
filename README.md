@@ -14,7 +14,7 @@
 > Ukrainian stress (`lilstressor-uk` INT8, 97.75% on `uk-stressbench` dev500),
 > multi-speaker dialogue and English transliteration; native CLI (`holos-cli`) and
 > MCP server (`/mcp` + `holos-mcp` stdio proxy); multi-arch `linux/amd64` + `linux/arm64`.
-> Current release: **0.9.2**.
+> Current release: **0.9.3**.
 
 Нативне C++ ядро українського синтезу мовлення: один бінарник + ONNX Runtime, без Python
 у рантаймі. Перший запуск довантажує моделі (~0.7 ГБ, багатоетапний бандл
@@ -73,7 +73,7 @@ curl http://localhost:8004/healthz
 ```
 
 Ознака готовності:
-`{"status":"ok","engine":"holos-tts-core-native","version":"0.9.2","verbalizer":"neural+rule","stress":"dictionary-lilstressor","lilstressor_loaded":true,"lilstressor":"/app/models/stress/lilstressor-int8/model.onnx","cloning":true,...}`.
+`{"status":"ok","engine":"holos-tts-core-native","version":"0.9.3","verbalizer":"neural+rule","stress":"dictionary-lilstressor","lilstressor_loaded":true,"lilstressor":"/app/models/stress/lilstressor-int8/model.onnx","cloning":true,...}`.
 
 Потрібен Docker + Compose і ≥1 ГБ RAM (`lilnormalizer-uk`-дефолт тримає ~0.6 ГБ RSS;
 legacy Gemma — ~1.1 ГБ; rule-only — ~468 МБ).
@@ -93,10 +93,10 @@ curl -s -X POST http://localhost:8004/v1/audio/speech \
 
 Образ: [`morkon06/holostts-core`](https://hub.docker.com/r/morkon06/holostts-core) —
 multi-arch **linux/amd64 + linux/arm64**. Публікується лише з тегів `v*`:
-`0.9.2` (пін релізу) і `latest`. Тегів `sha-*` більше немає.
+`0.9.3` (пін релізу) і `latest`. Тегів `sha-*` більше немає.
 
 Образ **не містить моделей**. Найпростіше — compose з репозиторію: замініть у
-`docker-compose.yml` блок `build:` на `image: morkon06/holostts-core:0.9.2`, сервіс
+`docker-compose.yml` блок `build:` на `image: morkon06/holostts-core:0.9.3`, сервіс
 `downloader` довантажить моделі. Повний приклад, ліміти й альтернативи —
 [docs/CONFIGURATION.md](docs/CONFIGURATION.md#docker-hub).
 
@@ -170,6 +170,7 @@ python3 scripts/download_models.py --out models
 | [Конфігурація](docs/CONFIGURATION.md) | змінні, теги образів, compose, ліміти |
 | [Моделі](docs/MODELS.md) | склад, завантаження, legacy-вербалізатор |
 | [Міграція 0.8.9](docs/MIGRATION.md) | 29 CC0 → 17 CC0-голосів, приклади, відкат |
+| [Реліз 0.9.3](docs/RELEASE-0.9.3.md) | `lilnormalizer-uk` v11 INT8, виправлення обгортки вербалізатора, `--raw` |
 | [Реліз 0.9.2](docs/RELEASE-0.9.2.md) | контекстний наголос `lilstressor-uk` INT8 |
 | [Реліз 0.9.1](docs/RELEASE-0.9.1.md) | CLI, MCP, спільний пайплайн, стрімінг |
 | [Реліз 0.9.0](docs/RELEASE-0.9.0.md) | `lilnormalizer-uk` за замовчуванням і транслітерація |
